@@ -1,3 +1,6 @@
+import socket
+import urllib.parse
+
 from norma import config, relays
 
 
@@ -181,3 +184,52 @@ def test_db_relay_allowlist(norma, monkeypatch):
 def test_db_relay_passes_upstream_status(norma, upstream):
     status, _, body = norma.request("/db-api/fetch?url=" + upstream + "/db/fail")
     assert status == 503 and body == b"upstream says no"
+
+
+def _raw_post(base, path, length_header, body):
+    """POST with a hand-written Content-Length, then close our side (EOF)."""
+    u = urllib.parse.urlsplit(base)
+    with socket.create_connection((u.hostname, u.port), timeout=10) as s:
+        head = f"POST {path} HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n"
+        if length_header is not None:
+            head += f"Content-Length: {length_header}\r\n"
+        s.sendall(head.encode() + b"Connection: close\r\n\r\n" + body)
+        s.shutdown(socket.SHUT_WR)
+        data = b""
+        try:
+            while chunk := s.recv(65536):
+                data += chunk
+        except ConnectionResetError:
+            pass  # the server may close without reading the refused body
+    return int(data.split(b" ", 2)[1])
+
+
+def test_relays_reject_negative_or_bad_content_length(norma, upstream, monkeypatch):
+    # read(-1) would read the whole body, past every relay's limit
+    for name in ("MAX_BODY", "MAX_ARENA_BODY", "MAX_FLAME_BODY", "MAX_DB_BODY"):
+        monkeypatch.setattr(relays, name, 5)
+    body = b'{"a": "' + b"x" * 1000 + b'"}'
+    paths = (
+        "/flame-api/legacy?upstream=" + upstream,
+        "/arena3d-api/external?upstream=" + upstream,
+        "/string-api/json/network?upstream=" + upstream,
+        "/db-api/fetch?url=" + upstream + "/db/x",
+    )
+    for path in paths:
+        assert _raw_post(norma.base, path, "-1", body) == 400, path
+        assert _raw_post(norma.base, path, "abc", body) == 400, path
+        assert _raw_post(norma.base, path, None, body) == 411, path
+        # beyond Python's 4300-digit int() limit: refused, not a crashed handler
+        assert _raw_post(norma.base, path, "9" * 5000, body) == 400, path
+
+
+def test_ping_reports_each_relay(norma):
+    # the ping answers while any relay is on, so the database, Arena3D and Flame
+    # relays don't depend on the STRING switch
+    config.CONFIG["relays"].update(string=False, databases=True, arena3d=True, flame=False)
+    status, _, obj = norma.json("/string-api/ping")
+    assert status == 200 and obj["norma_proxy"] is True
+    assert obj["relays"] == {"string": False, "databases": True, "arena3d": True, "flame": False}
+    assert norma.json("/string-api/json/network")[0] == 404
+    config.CONFIG["relays"] = dict.fromkeys(config.CONFIG["relays"], False)
+    assert norma.json("/string-api/ping")[0] == 404

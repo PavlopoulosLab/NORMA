@@ -30,7 +30,7 @@ DEFAULTS: Config = {
         "accessLog": None,  # "full", "anonymous" (no IP addresses) or "off"
         "openBrowser": None,  # local: true
     },
-    "api": {"enabled": True, "ttlHours": 24, "maxMB": 50, "maxSessions": 500},
+    "api": {"enabled": True, "ttlHours": 24, "maxMB": 50, "maxSessions": 500, "maxTotalMB": 1024},
     "relays": {"string": True, "arena3d": True, "flame": True, "databases": True},
     "site": {
         "name": "NORMA",
@@ -62,6 +62,7 @@ ENV_MAP: dict[str, tuple[str, ...]] = {
     "NORMA_API": ("api", "enabled"),
     "NORMA_API_TTL_HOURS": ("api", "ttlHours"),
     "NORMA_API_MAX_MB": ("api", "maxMB"),
+    "NORMA_API_MAX_TOTAL_MB": ("api", "maxTotalMB"),
     "NORMA_RELAYS": ("relays", "*"),
     "NORMA_CONTACT_EMAIL": ("site", "contactEmail"),
     "NORMA_NOTICE": ("site", "notice"),

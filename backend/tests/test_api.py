@@ -1,3 +1,4 @@
+import copy
 import time
 
 from norma import API_VERSION, APP_VERSION, api, config
@@ -79,11 +80,39 @@ def test_expiry_and_session_cap(monkeypatch):
     monkeypatch.setattr(api, "MAX_SESSIONS", 2)
     t1 = api.put(b"1")
     t2 = api.put(b"2")
-    t3 = api.put(b"3")
-    assert api.get(t1) is None and api.get(t2) == b"2" and api.get(t3) == b"3"
+    # a full store refuses new payloads instead of evicting other users' links
+    assert api.put(b"3") is None
+    assert api.get(t1) == b"1" and api.get(t2) == b"2"
     monkeypatch.setattr(api, "TTL_HOURS", 0.0)
     time.sleep(0.01)
-    assert api.get(t3) is None
+    assert api.get(t2) is None
+    assert api.put(b"4") is not None  # expired entries make room
+
+
+def test_store_byte_budget(monkeypatch):
+    monkeypatch.setattr(api, "_store", {})
+    monkeypatch.setattr(api, "MAX_TOTAL_BYTES", 10)
+    t1 = api.put(b"12345")
+    assert t1 and api.put(b"123456") is None  # 11 bytes in all would pass the budget
+    assert api.put(b"12345") and api.get(t1) == b"12345"
+
+
+def test_full_store_answers_503_and_keeps_links(norma, monkeypatch):
+    monkeypatch.setattr(api, "MAX_SESSIONS", 1)
+    first = norma.json("/api/external", method="POST", body={"edges": []})[2]["token"]
+    status, _, obj = norma.json("/api/external", method="POST", body={"edges": []})
+    assert status == 503 and "Try again later" in obj["message"]
+    assert norma.json("/api/session/" + first)[0] == 200
+
+
+def test_configure_reads_total_budget(monkeypatch):
+    for name in ("TTL_HOURS", "MAX_BYTES", "MAX_SESSIONS", "MAX_TOTAL_BYTES"):
+        monkeypatch.setattr(api, name, getattr(api, name))
+    cfg = copy.deepcopy(config.DEFAULTS)
+    assert cfg["api"]["maxTotalMB"] == 1024
+    cfg["api"]["maxTotalMB"] = 2
+    api.configure(cfg)
+    assert api.MAX_TOTAL_BYTES == 2 * 1024 * 1024
 
 
 def test_api_disabled(norma):

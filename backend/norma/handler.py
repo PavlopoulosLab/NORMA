@@ -68,6 +68,16 @@ class NormaHandler(http.server.SimpleHTTPRequestHandler):
         if bare in ("/norma-config.js", "/norma-config.json"):
             return self._client_config(bare.endswith(".js"))
         cfg = config.CONFIG
+        if bare == "/string-api/ping" and any(cfg["relays"].values()):
+            # the page reads which relays are on: each one follows its own switch
+            return self.send_json(
+                200,
+                {
+                    "norma_proxy": True,
+                    "upstream": relays.DEFAULT_UPSTREAM,
+                    "relays": dict(cfg["relays"]),
+                },
+            )
         if bare.startswith("/string-api/") and not cfg["relays"]["string"]:
             return self.send_json(
                 404, {"message": "The STRING relay is turned off on this server."}
@@ -78,8 +88,6 @@ class NormaHandler(http.server.SimpleHTTPRequestHandler):
             )
         if bare.startswith("/api/") and not cfg["api"]["enabled"]:
             return self.send_json(404, {"message": "The NORMA API is turned off on this server."})
-        if bare == "/string-api/ping":
-            return self.send_json(200, {"norma_proxy": True, "upstream": relays.DEFAULT_UPSTREAM})
         if bare.startswith("/string-api/"):
             return relays.string(self, "GET")
         if bare == "/db-api/fetch":
@@ -177,6 +185,11 @@ class NormaHandler(http.server.SimpleHTTPRequestHandler):
                 400, {"message": 'Nothing to show: give "edges", "files", "network" or a session.'}
             )
         token = api.put(body)
+        if token is None:
+            return self.send_json(
+                503,
+                {"message": "The server holds too many payloads right now. Try again later."},
+            )
         url = self._base_url() + "norma.html?session=" + token
         return self.send_json(200, {"token": token, "url": url, "expiresInHours": api.TTL_HOURS})
 
@@ -257,14 +270,30 @@ def enable_tls(httpd: ThreadingServer, cert: str, key: str) -> None:
     httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True, do_handshake_on_connect=False)
 
 
+_HOST = re.compile(r"^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?$")
+
+
 class RedirectHandler(http.server.BaseHTTPRequestHandler):
     """Sends plain-HTTP visitors to the HTTPS address."""
 
-    target = ""
+    target = ""  # server.publicUrl; when empty, the visitor's Host on https_port
+    https_port = 443
 
     def do_GET(self) -> None:
+        target = self.target
+        if not target:
+            m = _HOST.match((self.headers.get("Host") or "").strip())
+            if not m:
+                self.send_response(400)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            port = "" if self.https_port == 443 else f":{self.https_port}"
+            target = f"https://{m.group(1)}{port}"
+        path = self.path if self.path.startswith("/") else "/"
         self.send_response(301)
-        self.send_header("Location", self.target.rstrip("/") + self.path)
+        self.send_header("Location", target.rstrip("/") + path)
+        self.send_header("Content-Length", "0")
         self.end_headers()
 
     do_HEAD = do_GET

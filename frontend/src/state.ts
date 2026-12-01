@@ -3,9 +3,10 @@ import { EDGE_TYPES } from './palette'
 // ponytail: mutable page state that several modules assign; ES module bindings are read-only across files
 export const S = {
   currentLibView: null,
-  nodeColorMap: {},
-  groupShapes: {},
-  groupAttrs: {},
+  // keyed by group name, so no prototype (a group may be called "constructor")
+  nodeColorMap: Object.create(null) as Record<string, unknown>,
+  groupShapes: Object.create(null) as Record<string, unknown>,
+  groupAttrs: Object.create(null) as Record<string, unknown>,
   activeTypes: new Set(Object.keys(EDGE_TYPES)),
   activeGroups: new Set(),
   layoutRunSeq: 0,

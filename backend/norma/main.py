@@ -88,8 +88,12 @@ def main(argv: list[str] | None = None) -> None:
             shown,
             "" if default_port else f":{port}",
         )
-        if srv["httpRedirectPort"]:
-            RedirectHandler.target = url
+        if srv["httpRedirectPort"] and not (tls or srv["publicUrl"]):
+            print("  note: --http-redirect-port needs TLS or --public-url; not started.")
+        elif srv["httpRedirectPort"]:
+            # without publicUrl the redirect follows the visitor's Host, not "localhost"
+            RedirectHandler.target = srv["publicUrl"]
+            RedirectHandler.https_port = port
             redirect = ThreadingServer((srv["host"], int(srv["httpRedirectPort"])), RedirectHandler)
             threading.Thread(target=redirect.serve_forever, daemon=True).start()
         on = [k for k, v in cfg["relays"].items() if v]

@@ -256,8 +256,9 @@ export function applyNodeSizing() {
   const values = computeMetricValues(metric, channelOnly)
   const nums = Object.values(values)
   if (!nums.length) return
-  const lo = Math.min(...nums),
-    hi = Math.max(...nums)
+  // no spread: large networks exceed the engine's argument limit
+  const lo = nums.reduce((m, v) => (v < m ? v : m), Infinity),
+    hi = nums.reduce((m, v) => (v > m ? v : m), -Infinity)
 
   cy.nodes().forEach((n) => {
     const v = values[n.id()] || 0
@@ -1350,14 +1351,68 @@ export function normalizeSpacing(positions, spacing) {
     ids.length > 1500 ? ids.filter((_, i) => i % Math.ceil(ids.length / 1500) === 0) : ids
   const pts = sample.map((id) => positions[id])
   const nn = []
-  for (let i = 0; i < pts.length; i++) {
-    let best = Infinity
-    for (let j = 0; j < pts.length; j++) {
-      if (i === j) continue
-      const d = Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y)
-      if (d > 1e-9 && d < best) best = d
+  if (sample.length === ids.length) {
+    for (let i = 0; i < pts.length; i++) {
+      let best = Infinity
+      for (let j = 0; j < pts.length; j++) {
+        if (i === j) continue
+        const d = Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y)
+        if (d > 1e-9 && d < best) best = d
+      }
+      if (Number.isFinite(best)) nn.push(best)
     }
-    if (Number.isFinite(best)) nn.push(best)
+  } else {
+    // Large layout: the sampled nodes are only the query points; their
+    // nearest neighbour is searched among ALL nodes through a uniform grid.
+    // Searching only among the sample would overestimate the distance.
+    const all = ids.map((id) => positions[id]).filter((p) => isFinite(p.x) && isFinite(p.y))
+    let minX = Infinity,
+      minY = Infinity,
+      maxX = -Infinity,
+      maxY = -Infinity
+    for (const p of all) {
+      if (p.x < minX) minX = p.x
+      if (p.x > maxX) maxX = p.x
+      if (p.y < minY) minY = p.y
+      if (p.y > maxY) maxY = p.y
+    }
+    const w = maxX - minX,
+      h = maxY - minY
+    const cell = Math.max(Math.sqrt((w * h) / all.length), Math.max(w, h) / all.length, 1e-9)
+    const cols = Math.floor(w / cell) + 1,
+      rows = Math.floor(h / cell) + 1
+    const grid = new Map()
+    for (const p of all) {
+      const key = Math.floor((p.x - minX) / cell) * rows + Math.floor((p.y - minY) / cell)
+      const bucket = grid.get(key)
+      if (bucket) bucket.push(p)
+      else grid.set(key, [p])
+    }
+    const maxRing = Math.max(cols, rows)
+    for (const q of pts) {
+      if (!isFinite(q.x) || !isFinite(q.y)) continue
+      const cx = Math.floor((q.x - minX) / cell),
+        cy = Math.floor((q.y - minY) / cell)
+      let best = Infinity
+      // Ring r holds the cells at Chebyshev distance r; a point in ring r or
+      // beyond is at least (r - 1) * cell away, so stop once best is within that.
+      for (let r = 0; r <= maxRing && best > (r - 1) * cell; r++) {
+        for (let gx = cx - r; gx <= cx + r; gx++) {
+          if (gx < 0 || gx >= cols) continue
+          const edge = gx === cx - r || gx === cx + r
+          for (let gy = cy - r; gy <= cy + r; gy += edge ? 1 : 2 * r) {
+            if (gy < 0 || gy >= rows) continue
+            const bucket = grid.get(gx * rows + gy)
+            if (!bucket) continue
+            for (const p of bucket) {
+              const d = Math.hypot(q.x - p.x, q.y - p.y)
+              if (d > 1e-9 && d < best) best = d
+            }
+          }
+        }
+      }
+      if (Number.isFinite(best)) nn.push(best)
+    }
   }
   if (!nn.length) return positions
   nn.sort((a, b) => a - b)

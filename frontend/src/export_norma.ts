@@ -161,12 +161,12 @@ export function exportNormaAnnotation() {
   const connected = connectedNodeIds()
   // A group's display label is its NORMA name, unless two groups share a
   // label; then the group key keeps them apart.
-  const labelCounts = {}
+  const labelCounts = Object.create(null) // labels are data: no inherited keys
   groups.forEach((g) => {
     const l = groupLabel(g)
     labelCounts[l] = (labelCounts[l] || 0) + 1
   })
-  const membersOf = {}
+  const membersOf = Object.create(null)
   exportNodes().forEach((n) =>
     (n.data('groups') || []).forEach((g) => (membersOf[g] = membersOf[g] || []).push(n.id()))
   )

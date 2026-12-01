@@ -1,7 +1,6 @@
 // @ts-nocheck
 // ponytail: split verbatim from the former single-file script; typed one file at a time (remove @ts-nocheck as it lands)
 import { EDGE_TYPES } from './palette'
-import { NORMA_CFG } from './config'
 import { S } from './state'
 import {
   UNGROUPED,
@@ -18,7 +17,7 @@ import { dataVersion } from './demo_downloads'
 import { downloadText, fileStem, plural, setStatus } from './layouts/controls'
 import { drawGroupHulls, hexToRgba, hullCanvasCss } from './hulls'
 import { edgeIsDirected } from './export/dialog'
-import { resolveStringRoute } from './string/requests'
+import { resolveRelayRoute } from './string/requests'
 import { rgbOf } from './view3d/state'
 import { shownEdges, shownNodes } from './metrics'
 
@@ -239,9 +238,14 @@ function buildArena3dModel() {
     )
     const xs = members.map((n) => n.position('x')),
       ys = members.map((n) => n.position('y'))
-    const cx = (Math.min(...xs) + Math.max(...xs)) / 2,
-      cy0 = (Math.min(...ys) + Math.max(...ys)) / 2
-    const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) || 1
+    // bounds without spreading the coordinates (argument limit on big networks)
+    const x0 = xs.reduce((m, v) => (v < m ? v : m), Infinity),
+      x1 = xs.reduce((m, v) => (v > m ? v : m), -Infinity),
+      y0 = ys.reduce((m, v) => (v < m ? v : m), Infinity),
+      y1 = ys.reduce((m, v) => (v > m ? v : m), -Infinity)
+    const cx = (x0 + x1) / 2,
+      cy0 = (y0 + y1) / 2
+    const span = Math.max(x1 - x0, y1 - y0) || 1
     const k = members.length > 1 ? (2 * half) / span : 0
     members.forEach((n) => {
       // pie nodes (several groups) take the color of the layer they are drawn in
@@ -273,8 +277,9 @@ function buildArena3dModel() {
   // edges
   const weights = edges.map((e) => e.data('weight')).filter((w) => typeof w === 'number')
   const weighted = weights.length > 0
-  const wMin = weighted ? Math.min(...weights) : 0,
-    wMax = weighted ? Math.max(...weights) : 1
+  // no spread: edge lists can exceed the engine's argument limit
+  const wMin = weighted ? weights.reduce((m, v) => (v < m ? v : m), Infinity) : 0,
+    wMax = weighted ? weights.reduce((m, v) => (v > m ? v : m), -Infinity) : 1
   const opacityOf = (w) => {
     if (!weighted || typeof w !== 'number' || wMax === wMin) return 1
     return Math.round((0.2 + (0.8 * (w - wMin)) / (wMax - wMin)) * 1000) / 1000
@@ -476,8 +481,7 @@ export async function openInArena3d(src = 'view') {
     { level: 'busy', text: `Sending ${arena3dSummary(model.stats)} to Arena3D…`, progress: null },
   ])
   try {
-    const route =
-      NORMA_CFG.features.relays.arena3d === false ? 'direct' : await resolveStringRoute()
+    const route = await resolveRelayRoute('arena3d')
     const body = JSON.stringify(model.json)
     const url =
       route === 'proxy'

@@ -34,7 +34,6 @@ import {
   nodeFillMode,
   sanitizeColor,
 } from './network_state'
-import { NORMA_CFG } from './config'
 import {
   NORMA_PARSERS,
   addNormaEntry,
@@ -93,7 +92,7 @@ import { loadData, refreshAllDerivedUI, sortedByName } from './hulls'
 import { net3d, requestRender3d, rgbOf } from './view3d/state'
 import { openGroupNetwork } from './group_network'
 import { readFileText } from './uploads'
-import { resolveStringRoute } from './string/requests'
+import { resolveRelayRoute } from './string/requests'
 
 /* ---------- enrichment ---------- */
 export const groupAnalysisState = { stats: null, enrichment: null }
@@ -448,9 +447,11 @@ function openComparisonNetwork() {
    nodes' positions, groups, colors and attributes.
    ============================================================ */
 function adjacencyForPaths() {
-  // follows edge directions where edges are directed
+  // follows edge directions where edges are directed (as shown, see edgeIsDirected);
+  // undirected holds the ids of the edges walked both ways
   const out = new Map(),
-    inn = new Map()
+    inn = new Map(),
+    undirected = new Set()
   const add = (m, a, b) => {
     if (!m.has(a)) m.set(a, new Set())
     m.get(a).add(b)
@@ -462,11 +463,12 @@ function adjacencyForPaths() {
     add(out, s, t)
     add(inn, t, s)
     if (!edgeIsDirected(e)) {
+      undirected.add(e.id())
       add(out, t, s)
       add(inn, s, t)
     }
   })
-  return { out, inn }
+  return { out, inn, undirected }
 }
 
 function bfsDistances(start, adj, limit = Infinity) {
@@ -543,31 +545,41 @@ function openNeighbourhood(ids, steps) {
   toast(`Opened the ${steps}-step neighbourhood of ${label}: ${plural(keep.size, 'node')}.`)
 }
 
-function openShortestPaths(a, b) {
-  const { out, inn } = adjacencyForPaths()
+// All shortest paths from a to b over the shown edges: their length d, the nodes
+// on them (keep), how many there are, and onPath, which tells whether a snapshot
+// edge ({ id, source, target }) lies on one; null when b can't be reached
+export function shortestPathPlan(a, b) {
+  const { out, inn, undirected } = adjacencyForPaths()
   const ds = bfsDistances(a, out),
     dt = bfsDistances(b, inn)
-  if (!ds.has(b)) {
-    toast(`No path leads from ${a} to ${b} in the shown part of the network.`, 'warn')
-    return
-  }
+  if (!ds.has(b)) return null
   const d = ds.get(b)
   const keep = [...ds.keys()].filter((v) => dt.has(v) && ds.get(v) + dt.get(v) === d)
   const keepSet = new Set(keep)
-  // only edges that lie on a shortest path
+  // only edges that lie on a shortest path, in a direction the search walked:
+  // the edge's direction as shown, not the data's 'directed' flag
   const onPath = (e) => {
     const s = e.source,
       t = e.target
     const fwd = ds.has(s) && dt.has(t) && ds.get(s) + 1 + dt.get(t) === d
-    const rev = !e.directed && ds.has(t) && dt.has(s) && ds.get(t) + 1 + dt.get(s) === d
+    const rev = undirected.has(e.id) && ds.has(t) && dt.has(s) && ds.get(t) + 1 + dt.get(s) === d
     return keepSet.has(s) && keepSet.has(t) && (fwd || rev)
   }
+  return { d, keep, onPath, count: countShortestPaths(a, b, out, ds, d) }
+}
+
+function openShortestPaths(a, b) {
+  const plan = shortestPathPlan(a, b)
+  if (!plan) {
+    toast(`No path leads from ${a} to ${b} in the shown part of the network.`, 'warn')
+    return
+  }
+  const { d, keep, onPath, count } = plan
   const marks = new Map([
     [a, 'source'],
     [b, 'target'],
   ])
   openSubnetworkView(`Shortest paths ${a} → ${b}`, keep, marks, onPath)
-  const count = countShortestPaths(a, b, out, ds, d)
   toast(
     `Opened ${plural(count, 'shortest path')} of length ${d} from ${a} to ${b} (${plural(keep.length, 'node')}).`
   )
@@ -1082,16 +1094,18 @@ export function loadSession(obj) {
     normaLibrary[kind].push(...rebuilt[kind])
   })
   S.normaEntrySeq = maxSeq
-  if (obj.edgeTypes)
+  if (obj.edgeTypes && typeof obj.edgeTypes === 'object')
     Object.entries(obj.edgeTypes).forEach(([k, t]) => {
+      // sessions come from files, links and other pages: JSON.parse keeps a
+      // "__proto__" key, and EDGE_TYPES["__proto__"] is Object.prototype, so
+      // such keys are skipped and only the known fields are copied
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') return
+      const own = Object.prototype.hasOwnProperty.call(EDGE_TYPES, k)
       const safe = {
-        ...t,
-        color:
-          sanitizeColor(t && t.color) ||
-          (EDGE_TYPES[k] && EDGE_TYPES[k].color) ||
-          nextAutoEdgeColor(),
+        color: sanitizeColor(t && t.color) || (own && EDGE_TYPES[k].color) || nextAutoEdgeColor(),
       }
-      if (!EDGE_TYPES[k]) EDGE_TYPES[k] = safe
+      if (t && t.label != null && typeof t.label !== 'object') safe.label = String(t.label)
+      if (!own) EDGE_TYPES[k] = { label: k, ...safe }
       else Object.assign(EDGE_TYPES[k], safe)
     })
   // views
@@ -1445,9 +1459,14 @@ export async function buildCompareArena3dModel() {
   const raw = ids.length > 1 ? await frLayoutAsync(ids, unionEdges) : { [ids[0]]: { x: 0, y: 0 } }
   const xs = ids.map((id) => raw[id].x),
     ys = ids.map((id) => raw[id].y)
-  const cx = (Math.min(...xs) + Math.max(...xs)) / 2,
-    cy0 = (Math.min(...ys) + Math.max(...ys)) / 2
-  const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) || 1
+  // bounds without spreading the coordinates (argument limit on big networks)
+  const x0 = xs.reduce((m, v) => (v < m ? v : m), Infinity),
+    x1 = xs.reduce((m, v) => (v > m ? v : m), -Infinity),
+    y0 = ys.reduce((m, v) => (v < m ? v : m), Infinity),
+    y1 = ys.reduce((m, v) => (v > m ? v : m), -Infinity)
+  const cx = (x0 + x1) / 2,
+    cy0 = (y0 + y1) / 2
+  const span = Math.max(x1 - x0, y1 - y0) || 1
   const half = ARENA3D_LAYER_WIDTH * 0.42
   const k = ids.length > 1 ? (2 * half) / span : 0
   const pos = (id) => ({ y: String(-(raw[id].y - cy0) * k), z: String((raw[id].x - cx) * k) })
@@ -1635,8 +1654,7 @@ async function dbFetch(
     text = false,
   } = {}
 ) {
-  const route =
-    NORMA_CFG.features.relays.databases === false ? 'direct' : await resolveStringRoute()
+  const route = await resolveRelayRoute('databases')
   const target = route === 'proxy' ? `db-api/fetch?url=${encodeURIComponent(url)}` : url
   const headers = { Accept: accept }
   if (contentType) headers['Content-Type'] = contentType
@@ -1949,7 +1967,7 @@ function dbAddGroupingsToView(key, groupings, label) {
     refreshLibraryView()
   } else {
     // views from examples or JSON: apply the first grouping directly
-    const groupsOf = {}
+    const groupsOf = Object.create(null) // node names are data: no inherited keys
     entries[0].parsed.groups.forEach((g) =>
       g.members.forEach((m) => (groupsOf[m] = groupsOf[m] || []).push(g.name))
     )
@@ -2218,15 +2236,34 @@ export async function reactomeFetch() {
    --------------------------------------------------------------- */
 export async function omnipathFetch() {
   await dbRun('omnipath', async () => {
-    // OmniPath's API matches gene symbols and UniProt accessions case-sensitively
-    // (and both are conventionally uppercase), so normalize the query first --
-    // otherwise "egfr" silently finds nothing where "EGFR" would.
-    const names = dbSplitList(document.getElementById('omnipathQuery').value).map((n) =>
-      n.toUpperCase()
+    // OmniPath's API matches gene symbols and UniProt accessions case-sensitively,
+    // so normalize the query first -- otherwise "egfr" silently finds nothing
+    // where "EGFR" would. Accessions and human symbols are uppercase, but mouse
+    // and rat symbols are not (Egfr), so those are sent as typed, plus the usual
+    // capitalized form (Egfr) when typed in a single case.
+    const organism = document.getElementById('omnipathOrganism').value
+    const typed = dbSplitList(document.getElementById('omnipathQuery').value).map((n) =>
+      organism === '9606' ? n.toUpperCase() : n
     )
+    const names = [
+      ...new Set(
+        typed.flatMap((n) => {
+          const up = n.toUpperCase()
+          if (organism === '9606') return [up]
+          // mouse and rat: as typed; the capitalized symbol (Egfr) when typed in
+          // one case; and the uppercase form when it looks like an accession.
+          // Symbols such as P2ry12 look like accessions once uppercased, so
+          // the accession form is added, never sent instead of the symbol.
+          const lower = n.toLowerCase()
+          const forms = [n]
+          if (n === up || n === lower) forms.push(up.charAt(0) + lower.slice(1))
+          if (UNIPROT_RE.test(up)) forms.push(up)
+          return forms
+        })
+      ),
+    ]
     if (!names.length)
       throw new Error('Type one or more gene symbols or UniProt accessions, for example EGFR.')
-    const organism = document.getElementById('omnipathOrganism').value
     const datasets = [...document.querySelectorAll('#omnipathDatasets input:checked')].map(
       (i) => i.value
     )
@@ -2439,7 +2476,7 @@ export async function omnipathFetch() {
     dbStep('omnipath', omniSteps.length - 1, 'Building and opening the network…')
     await nextPaint()
     dbAddImport('omnipath', {
-      name: `OmniPath ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` +${names.length - 3}` : ''}`,
+      name: `OmniPath ${typed.slice(0, 3).join(', ')}${typed.length > 3 ? ` +${typed.length - 3}` : ''}`,
       edges,
       nodeAttrs,
       groupings,
@@ -2836,47 +2873,53 @@ export async function goLoadModels() {
       return { id, title: m.title || m.name || id }
     })
     goState.models = list.filter((m) => m.id)
-    const shown = filterGoModels()
-    // The taxon listing has no titles (just ids), so the ones actually shown
-    // are looked up one model at a time and the option text updated in
-    // place; goState.models keeps them (title !== id marks "already known"),
-    // so re-filtering to the same models within this session won't re-fetch.
-    const toName = shown.filter((m) => m.title === m.id)
-    if (toName.length) {
-      dbProgress('go', `Reading model titles: 0 of ${toName.length}…`)
-      await dbMap(
-        'go',
-        toName,
-        6,
-        async (m) => {
-          try {
-            const d = await dbFetch(
-              'go',
-              `${DB_URLS.goapi}/gocam-model/${encodeURIComponent(m.id)}`
-            )
-            if (d && d.title) m.title = d.title
-          } catch {
-            // keep the id as the label
-          }
-        },
-        (done, total) => dbProgress('go', `Reading model titles: ${done} of ${total}…`)
-      )
-      // titles just came in: re-render so the list re-sorts by them instead
-      // of staying in the id order it was first shown in
-      renderGoOptions(shown)
-    }
-    dbStatus('go', [
-      {
-        level: goState.models.length ? 'ok' : 'warn',
-        text: goState.models.length
-          ? `Found ${plural(goState.models.length, 'GO-CAM model')}. Filter and choose one.`
-          : 'No GO-CAM models for this organism.',
-      },
-    ])
+    await goNameModels(filterGoModels())
+    dbStatus('go', goModelsFound())
   })
 }
 
-const goState = { models: [] }
+const goState = { models: [], titleTimer: null }
+
+const goModelsFound = () => [
+  {
+    level: goState.models.length ? 'ok' : 'warn',
+    text: goState.models.length
+      ? `Found ${plural(goState.models.length, 'GO-CAM model')}. Filter and choose one.`
+      : 'No GO-CAM models for this organism.',
+  },
+]
+
+// The taxon listing has no titles (just ids), so the ones actually shown
+// are looked up one model at a time; goState.models keeps them (titleTried
+// marks a model already looked up), so re-filtering to the same models
+// within this session won't re-fetch. Runs inside dbRun('go').
+async function goNameModels(shown) {
+  const toName = shown.filter((m) => !m.titleTried && m.title === m.id)
+  if (!toName.length) return
+  dbProgress('go', `Reading model titles: 0 of ${toName.length}…`)
+  await dbMap(
+    'go',
+    toName,
+    6,
+    async (m) => {
+      try {
+        const d = await dbFetch('go', `${DB_URLS.goapi}/gocam-model/${encodeURIComponent(m.id)}`)
+        if (d && d.title) m.title = d.title
+        m.titleTried = true
+      } catch (err) {
+        // keep the id as the label; a cancelled lookup is not an answer, and
+        // another failure gets one more try on a later filter change
+        if (/Cancelled/.test(String(err && err.message))) throw err
+        m.titleFails = (m.titleFails || 0) + 1
+        if (m.titleFails >= 2) m.titleTried = true
+      }
+    },
+    (done, total) => dbProgress('go', `Reading model titles: ${done} of ${total}…`)
+  )
+  // titles just came in: re-render with the filter as it is now (it may have
+  // been typed into meanwhile), sorted by the titles instead of the ids
+  filterGoModels()
+}
 
 // Before a title is known, m.title === m.id (see goLoadModels): show the
 // bare id then, and "title (id)" once the real title comes in - the same
@@ -2887,8 +2930,11 @@ const goOptionLabel = (m) => (m.title && m.title !== m.id ? `${m.title} (${m.id}
 // known, the bare id until then), same as the Reactome/NDEx pickers.
 function renderGoOptions(models) {
   const sel = document.getElementById('goModel')
+  const picked = sel.value
   sel.innerHTML = ''
   sortedByName(models, (m) => m.title).forEach((m) => sel.add(new Option(goOptionLabel(m), m.id)))
+  // re-rendering (titles coming in, filtering) keeps the user's choice
+  if (picked && models.some((m) => m.id === picked)) sel.value = picked
 }
 
 export function filterGoModels() {
@@ -2904,6 +2950,24 @@ export function filterGoModels() {
     .slice(0, 60)
   renderGoOptions(shown)
   document.getElementById('goPickRow').hidden = !goState.models.length
+  // models this filter shows for the first time get their titles once typing
+  // pauses (unless another Gene Ontology request is running; the next
+  // filter change or List models picks them up then)
+  clearTimeout(goState.titleTimer)
+  if (shown.some((m) => !m.titleTried && m.title === m.id))
+    goState.titleTimer = setTimeout(async () => {
+      if (dbState.busy.go) return
+      // a background lookup: afterwards the status shows what it showed
+      // before (e.g. the result of Add GO groupings), not the model count
+      const statusEl = document.getElementById('goStatus')
+      const before = statusEl ? [...statusEl.childNodes] : []
+      await dbRun('go', async () => {
+        await goNameModels(filterGoModels())
+      })
+      if (!statusEl) return
+      if (before.length) statusEl.replaceChildren(...before)
+      else dbStatus('go', goModelsFound())
+    }, 500)
   return shown
 }
 
@@ -3008,6 +3072,8 @@ export async function goAnnotateView() {
     const batches = []
     for (let i = 0; i < accs.length; i += 100) batches.push(accs.slice(i, i + 100))
     const groupings = []
+    // batches that failed or hit the page cap, reported with the result
+    const gaps = []
     // steps: one per aspect, then adding the groupings
     dbPlan('go', [...aspects.map(() => 3), 1])
     for (const [ai, aspect] of aspects.entries()) {
@@ -3022,23 +3088,44 @@ export async function goAnnotateView() {
         batches,
         2,
         async (b) => {
+          // keeps the pages read so far when a later one fails, and says
+          // whether the page cap left annotations unread
           const all = []
-          for (let page = 1; page <= 25; page++) {
-            const r = await dbFetch(
-              'go',
-              `${DB_URLS.quickgo}/annotation/search?geneProductId=${b.join(',')}&aspect=${aspect}&limit=200&page=${page}&includeFields=goName`
-            )
+          for (let page = 1; ; page++) {
+            let r
+            try {
+              r = await dbFetch(
+                'go',
+                `${DB_URLS.quickgo}/annotation/search?geneProductId=${b.join(',')}&aspect=${aspect}&limit=200&page=${page}&includeFields=goName`
+              )
+            } catch (err) {
+              if (/Cancelled/.test(err.message)) throw err
+              return { rows: all, error: err }
+            }
             all.push(...((r && r.results) || []))
             const info = r && r.pageInfo
             if (!info || page >= (info.total || 1)) break
+            if (page >= 25) return { rows: all, truncated: true }
           }
-          return all
+          return { rows: all }
         },
         (d, n) =>
           dbProgress('go', `Reading ${aspect.replace('_', ' ')} annotations: ${d} of ${n} batches…`)
       )
-      results.flat().forEach((r) => {
-        if (!r || r.error) return
+      const aspectName = `GO ${aspect.replace('_', ' ')}`
+      const failed = results.filter((x) => !x || x.error)
+      const truncated = results.filter((x) => x && x.truncated).length
+      if (failed.length)
+        gaps.push(
+          `${aspectName}: ${failed.length} of ${plural(batches.length, 'batch', 'batches')} of up to 100 proteins could not be read in full (${(failed[0] && failed[0].error && failed[0].error.message) || 'no answer'}), so some of their annotations are missing.`
+        )
+      if (truncated)
+        gaps.push(
+          `${aspectName}: ${truncated} of ${plural(batches.length, 'batch', 'batches')} of up to 100 proteins had more than 25 pages of annotations; only the first 5,000 annotations of each were read, so some are missing.`
+        )
+      const rows = results.flatMap((x) => (x && x.rows) || [])
+      rows.forEach((r) => {
+        if (!r) return
         if (noIEA && (r.goEvidence === 'IEA' || r.evidenceCode === 'ECO:0000501')) return
         if (r.qualifier && /^NOT/i.test(r.qualifier)) return
         const acc = String(r.geneProductId || '')
@@ -3066,17 +3153,17 @@ export async function goAnnotateView() {
     await nextPaint()
     const v = activeView()
     const entries = dbAddGroupingsToView('go', groupings, v ? v.name : 'View')
-    dbStatus(
-      'go',
-      entries.length
+    dbStatus('go', [
+      ...(entries.length
         ? [
             {
               level: 'ok',
               text: `Added ${plural(entries.length, 'GO grouping')} for ${plural(accOf.size, 'node')} with a UniProt accession: ${entries.map((e) => `${e.name.split(': ').pop()} (${e.parsed.summary})`).join(', ')}.`,
             },
           ]
-        : [{ level: 'warn', text: 'No GO terms with enough members were found.' }]
-    )
+        : [{ level: 'warn', text: 'No GO terms with enough members were found.' }]),
+      ...gaps.map((text) => ({ level: 'warn', text })),
+    ])
   })
 }
 

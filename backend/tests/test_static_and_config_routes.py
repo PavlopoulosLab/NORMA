@@ -1,4 +1,7 @@
-from norma import config, static
+import http.client
+import threading
+
+from norma import config, handler, static
 
 
 def test_root_redirects_to_norma_html_with_query(norma):
@@ -64,3 +67,39 @@ def test_options(norma):
 def test_unknown_post_405(norma):
     status, _, obj = norma.json("/whatever", method="POST", body={})
     assert status == 405
+
+
+def test_http_redirect_follows_host_without_public_url(monkeypatch):
+    # without publicUrl the redirect must not point at https://localhost/
+    monkeypatch.setattr(handler.RedirectHandler, "target", "")
+    monkeypatch.setattr(handler.RedirectHandler, "https_port", 443)
+    httpd = handler.ThreadingServer(("127.0.0.1", 0), handler.RedirectHandler)
+    threading.Thread(
+        target=httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+    ).start()
+
+    def get(host, path="/norma.html?session=abc"):
+        conn = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=5)
+        conn.putrequest("GET", path, skip_host=True)
+        conn.putheader("Host", host)
+        conn.endheaders()
+        r = conn.getresponse()
+        conn.close()
+        return r.status, r.getheader("Location")
+
+    try:
+        assert get("norma.example.org") == (
+            301,
+            "https://norma.example.org/norma.html?session=abc",
+        )
+        assert get("norma.example.org:80", "/")[1] == "https://norma.example.org/"
+        assert get("[::1]:80", "/")[1] == "https://[::1]/"
+        monkeypatch.setattr(handler.RedirectHandler, "https_port", 8443)
+        assert get("norma.example.org", "/")[1] == "https://norma.example.org:8443/"
+        assert get("evil.org/x")[0] == 400
+        assert get("a@b")[0] == 400
+        monkeypatch.setattr(handler.RedirectHandler, "target", "https://fixed.org/")
+        assert get("other.org", "/x")[1] == "https://fixed.org/x"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

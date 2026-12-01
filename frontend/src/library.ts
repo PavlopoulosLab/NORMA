@@ -70,7 +70,8 @@ function combineNetworks(netEntries) {
 function resolveGroupsAndColors(nodeIds, viewName, annEntry, colEntry) {
   const nodeSet = new Set(nodeIds)
   const notes = []
-  const groupsOf = {}
+  // no prototype, so node names such as "constructor" are plain keys
+  const groupsOf = Object.create(null)
   let groupCount = 0
   let groupOrder = null
 
@@ -183,13 +184,13 @@ function applyLibraryDisplayDefaults(annEntry, colEntry) {
 // positions (unless grouped layout is on, which depends on the groups).
 export function applyGroupsAndColorsInPlace(groupsOf, colorOf, groupOrder, meta) {
   bumpDataVersion()
-  S.nodeColorMap = {}
-  S.groupAttrs = meta ? JSON.parse(JSON.stringify(meta)) : {}
+  S.nodeColorMap = Object.create(null)
+  S.groupAttrs = Object.assign(Object.create(null), meta ? JSON.parse(JSON.stringify(meta)) : {})
   setGroupOrder(groupOrder)
   let anyUngrouped = false
   cy.batch(() => {
     cy.nodes().forEach((n) => {
-      const own = groupsOf[n.id()]
+      const own = Object.prototype.hasOwnProperty.call(groupsOf, n.id()) ? groupsOf[n.id()] : null
       const groups = own && own.length ? own : [UNGROUPED]
       if (!own || !own.length) anyUngrouped = true
       n.data({ groups, group: groups.join(', '), nodeColor: colorOf.get(n.id()) || null })
@@ -247,7 +248,8 @@ export function refreshLibraryView() {
   const nodeExtra = (id) => {
     const out = {}
     nets.forEach((e) => {
-      if (e.nodeAttrs && e.nodeAttrs[id]) Object.assign(out, e.nodeAttrs[id])
+      if (e.nodeAttrs && Object.prototype.hasOwnProperty.call(e.nodeAttrs, id))
+        Object.assign(out, e.nodeAttrs[id])
     })
     return out
   }

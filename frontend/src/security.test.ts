@@ -8,7 +8,13 @@ import { setStatus } from './layouts/controls'
 
 test('legendExtra colors that are not plain CSS colors are replaced', () => {
   const out = cleanLegendExtra([
-    { title: 't', items: [{ label: 'x', color: '"/><img src=x onerror=alert(1)>' }, { label: 'ok', color: '#12ab34' }] },
+    {
+      title: 't',
+      items: [
+        { label: 'x', color: '"/><img src=x onerror=alert(1)>' },
+        { label: 'ok', color: '#12ab34' },
+      ],
+    },
     { title: 'broken' },
     null,
   ])
@@ -20,17 +26,24 @@ test('legendExtra colors that are not plain CSS colors are replaced', () => {
 
 test('saved status notes are restored as text, never as markup', () => {
   document.body.innerHTML = '<div id="normaStatus"></div>'
-  setStatus('normaStatus', restoredStatus([{ level: 'error', text: '<img src=x onerror=alert(1)>' }]))
+  setStatus(
+    'normaStatus',
+    restoredStatus([{ level: 'error', text: '<img src=x onerror=alert(1)>' }])
+  )
   const el = document.getElementById('normaStatus')!
   expect(el.querySelector('img')).toBeNull()
   expect(el.textContent).toContain('<img src=x onerror=alert(1)>')
 })
 
 test('old sessions that saved status markup keep only its text', () => {
-  const notes = restoredStatus('<div class="note warn">Careful <b>here</b><button>Undo</button></div><img src=x onerror=alert(1)>')
+  const notes = restoredStatus(
+    '<div class="note warn">Careful <b>here</b><button>Undo</button></div><img src=x onerror=alert(1)>'
+  )
   expect(notes).toEqual([{ level: 'warn', text: 'Careful here' }])
   expect(restoredStatus(undefined)).toEqual([])
-  expect(restoredStatus([{ level: 'evil', text: 'x' }, 5, { text: '' }])).toEqual([{ level: 'ok', text: 'x' }])
+  expect(restoredStatus([{ level: 'evil', text: 'x' }, 5, { text: '' }])).toEqual([
+    { level: 'ok', text: 'x' },
+  ])
 })
 
 test('statusNotes skips busy notes and button labels', () => {

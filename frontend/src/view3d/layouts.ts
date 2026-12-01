@@ -357,12 +357,21 @@ export async function runLayout3d(algo) {
         : []
     )
   } catch (err) {
-    setLayoutStatus3d([
-      { level: 'error', text: `The 3D layout couldn't be computed: ${err.message}` },
-    ])
+    // a run superseded by a view switch or new data reports nothing in the new view
+    if (seq === net3d.layoutSeq)
+      setLayoutStatus3d([
+        { level: 'error', text: `The 3D layout couldn't be computed: ${err.message}` },
+      ])
   } finally {
     if (seq === net3d.layoutSeq) el3('btnRun3d').disabled = false
   }
+}
+
+// A 3D layout superseded by a view switch or new data never clears its own
+// busy state, so whoever bumps net3d.layoutSeq calls this.
+export function clearLayoutBusy3d() {
+  el3('btnRun3d').disabled = false
+  setLayoutStatus3d([])
 }
 
 export function animatePositions3d(target) {

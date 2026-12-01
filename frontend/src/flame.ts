@@ -14,12 +14,11 @@
    Node names (their identifiers in the network) are sent as they are;
    Flame converts gene symbols, UniProt, Ensembl and other identifiers. */
 import { cy } from './cy'
-import { NORMA_CFG } from './config'
 import { downloadText, fileStem, plural, setStatus } from './layouts/controls'
 import { shownNodes } from './metrics'
 import { effectiveGroupsFor, groupLabel, UNGROUPED } from './network_state'
 import { activeView } from './profiler'
-import { resolveStringRoute } from './string/requests'
+import { resolveRelayRoute } from './string/requests'
 
 export const FLAME_MAX_LISTS = 10
 export const FLAME_MAX_IDS = 3000
@@ -189,7 +188,7 @@ export async function openInFlame() {
     { level: 'busy', text: `Sending ${summary(lists)} to Flame…`, progress: null },
   ])
   try {
-    const route = NORMA_CFG.features.relays.flame === false ? 'direct' : await resolveStringRoute()
+    const route = await resolveRelayRoute('flame')
     if (route === 'proxy') {
       const body = { organism }
       lists.forEach((l) => {

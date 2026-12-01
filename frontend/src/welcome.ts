@@ -6,7 +6,9 @@ import { switchSideTab } from './side_tabs'
 import { switchTab } from './wiring'
 
 /* ---------- welcome card ---------- */
+let emptyStateQueued = false
 export function updateEmptyState() {
+  emptyStateQueued = false
   const el = document.getElementById('emptyState')
   if (!el) return
   const empty = !cy.nodes().length
@@ -98,7 +100,12 @@ export function splitDisconnected(g, raw) {
 
 // page wiring, run by main.ts in the original order
 export function init() {
-  cy.on('add remove', () => requestAnimationFrame(updateEmptyState))
+  // One check per frame: loading a network fires an event per element.
+  cy.on('add remove', () => {
+    if (emptyStateQueued) return
+    emptyStateQueued = true
+    requestAnimationFrame(updateEmptyState)
+  })
 
   document.getElementById('btnEmptyExample').addEventListener('click', openWelcomeExample)
 

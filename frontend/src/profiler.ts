@@ -67,7 +67,6 @@ import { applyLabelColors } from './label_colors'
 import {
   applyNodeSizing,
   bundleAsync,
-  cancelFrJobs,
   ensureFullMetrics,
   invalidateFullMetrics,
   shownEdges,
@@ -90,7 +89,7 @@ import { fit3d } from './view3d/camera'
 import { net3d } from './view3d/state'
 import { refreshAfterDelete } from './api/tester'
 import { runCommunityAlgorithm } from './clustering/mcl'
-import { setLayoutBusy } from './layouts/run'
+import { abortLayouts } from './layouts/run'
 import { updateContextInfo } from './recording'
 
 /* ---------- profiler UI ---------- */
@@ -1430,8 +1429,13 @@ export function applyEdgeWidth() {
       .edges()
       .map((e) => e.data('weight'))
       .filter((w) => typeof w === 'number' && !isNaN(w))
-    const lo = knownWeights.length ? Math.min(...knownWeights) : 0
-    const hi = knownWeights.length ? Math.max(...knownWeights) : 1
+    // a loop, not Math.min(...array): spreading 100k+ weights overflows the stack
+    let lo = knownWeights.length ? Infinity : 0
+    let hi = knownWeights.length ? -Infinity : 1
+    for (const w of knownWeights) {
+      if (w < lo) lo = w
+      if (w > hi) hi = w
+    }
     cy.edges().forEach((e) => {
       const w = e.data('weight')
       const v = typeof w === 'number' && !isNaN(w) ? w : (lo + hi) / 2
@@ -2035,8 +2039,7 @@ export function captureActiveView() {
   const v = activeView()
   if (!v) return
   flushHistory()
-  cancelFrJobs()
-  S.layoutRunSeq++
+  abortLayouts()
   const positions = {}
   cy.nodes().forEach((n) => {
     const p = n.position()
@@ -2071,8 +2074,7 @@ export function captureActiveView() {
 
 export function clearCanvas() {
   bumpDataVersion()
-  cancelFrJobs()
-  S.layoutRunSeq++
+  abortLayouts()
   cy.elements().remove()
   document.getElementById('edgeLegend').innerHTML = ''
   document.getElementById('nodeGroupLegend').innerHTML = ''
@@ -2081,9 +2083,9 @@ export function clearCanvas() {
     else delete EDGE_TYPES[k]
   })
   S.autoEdgeIdx = 0
-  S.nodeColorMap = {}
-  S.groupShapes = {}
-  S.groupAttrs = {}
+  S.nodeColorMap = Object.create(null)
+  S.groupShapes = Object.create(null)
+  S.groupAttrs = Object.create(null)
   S.activeGroups = new Set()
   invalidateFullMetrics()
   buildAttrSchema()
@@ -2103,9 +2105,7 @@ export function restoreView(v, { reuseData = false } = {}) {
   setControls(st.config || S.DEFAULT_VIEW_CONFIG)
   document.getElementById('groupFilter').value = st.groupFilter || ''
   if (reuseData) {
-    cancelFrJobs()
-    S.layoutRunSeq++
-    setLayoutBusy(false)
+    abortLayouts()
   } else if (v.data) {
     loadData(v.data, { positions: st.positions || null })
   } else {
@@ -2117,7 +2117,7 @@ export function restoreView(v, { reuseData = false } = {}) {
   refreshAllDerivedUI()
   if (v.data) {
     if (st.groupColors) {
-      S.nodeColorMap = {}
+      S.nodeColorMap = Object.create(null)
       Object.entries(st.groupColors).forEach(([g, c]) => {
         const sc = sanitizeColor(c)
         if (sc) S.nodeColorMap[g] = sc

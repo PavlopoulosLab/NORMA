@@ -7,13 +7,7 @@ import {
   ORIGINAL_EDGE_TYPES,
   colorAtIndex,
 } from './palette'
-import {
-  LARGE_NETWORK_NODES,
-  applyNodeSizing,
-  cancelFrJobs,
-  invalidateFullMetrics,
-  updateStats,
-} from './metrics'
+import { LARGE_NETWORK_NODES, applyNodeSizing, invalidateFullMetrics, updateStats } from './metrics'
 import {
   MAX_NETWORK_NODES,
   RESERVED_EDGE_KEYS,
@@ -61,7 +55,7 @@ import { bumpDataVersion } from './demo_downloads'
 import { currentTab, switchTab } from './wiring'
 import { cy } from './cy'
 import { drawBubbleSets } from './contours'
-import { layoutMode, runLayout, runStrategyLayout } from './layouts/run'
+import { abortLayouts, layoutMode, runLayout, runStrategyLayout } from './layouts/run'
 import { plural, updateRefreshState, updateStrategyUI } from './layouts/controls'
 import { reset3dForNewData } from './view3d/tab'
 import { takeNextLoadLayout } from './examples'
@@ -124,24 +118,118 @@ export function convexHull(points) {
   return lower.concat(upper)
 }
 
-// Pushes each hull vertex outward from the hull's centroid so the shape
-// clears the nodes themselves rather than hugging their centers.
+// Offsets the hull outward by `padding` (a Minkowski sum with a disc), so
+// the shape clears the nodes themselves rather than hugging their centers.
+// Each edge moves out along its normal and each corner gets a round cap, so
+// thin hulls grow as much as fat ones, and a hull that collapsed to one or
+// two vertices (collinear or coincident nodes) becomes a circle or a capsule
+// instead of a zero-area sliver. Arc points sit on the circumscribed radius
+// so every chord stays outside the true padded outline.
 export function inflateHull(hull, padding) {
-  const cx = hull.reduce((s, p) => s + p.x, 0) / hull.length
-  const cy0 = hull.reduce((s, p) => s + p.y, 0) / hull.length
-  return hull.map((p) => {
-    const dx = p.x - cx,
-      dy = p.y - cy0
-    const len = Math.sqrt(dx * dx + dy * dy) || 1
-    return { x: p.x + (dx / len) * padding, y: p.y + (dy / len) * padding }
-  })
+  const pts = []
+  for (const p of hull) {
+    const q = pts[pts.length - 1]
+    if (!q || Math.hypot(p.x - q.x, p.y - q.y) > 1e-9) pts.push(p)
+  }
+  while (
+    pts.length > 1 &&
+    Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y) <= 1e-9
+  )
+    pts.pop()
+  const n = pts.length
+  if (!n) return []
+  let area = 0
+  for (let i = 0; i < n; i++) {
+    const a = pts[i],
+      b = pts[(i + 1) % n]
+    area += a.x * b.y - b.x * a.y
+  }
+  const sign = area < 0 ? -1 : 1 // outward normal side for this winding
+  const MAX_STEP = Math.PI / 8
+  const out = []
+  const arc = (c, from, sweep) => {
+    const steps = Math.max(1, Math.ceil(sweep / MAX_STEP - 1e-9))
+    const step = (sweep / steps) * sign
+    const r = padding / Math.cos(Math.abs(step) / 2)
+    for (let s = 0; s <= steps; s++) {
+      const t = from + s * step
+      out.push({ x: c.x + Math.cos(t) * r, y: c.y + Math.sin(t) * r })
+    }
+  }
+  if (n === 1) {
+    arc(pts[0], 0, 2 * Math.PI)
+    out.pop() // the last point repeats the first
+    return out
+  }
+  const normalAngle = (a, b) => Math.atan2(-(b.x - a.x) * sign, (b.y - a.y) * sign)
+  for (let i = 0; i < n; i++) {
+    const prev = pts[(i - 1 + n) % n],
+      cur = pts[i],
+      next = pts[(i + 1) % n]
+    const from = normalAngle(prev, cur),
+      to = normalAngle(cur, next)
+    let sweep = (to - from) * sign
+    while (sweep < 0) sweep += 2 * Math.PI
+    while (sweep >= 2 * Math.PI) sweep -= 2 * Math.PI
+    // a convex-hull corner turns by at most half a turn (exactly half at the
+    // ends of a two-point capsule); more means rounding noise on a nearly
+    // straight corner wrapped round to a full circle, so it is no turn at all
+    if (sweep > Math.PI + 1e-6) sweep = 0
+    arc(cur, from, sweep)
+  }
+  return out
 }
 
+// Any CSS color sanitizeColor accepts (#rgb, #rgba, #rrggbb, #rrggbbaa,
+// rgb()/rgba()/hsl()/hsla(), named colors) as [r, g, b, a]. Hex and rgb()
+// are parsed here; the rest go through a canvas fillStyle round trip, which
+// normalizes them to #rrggbb or rgba(). Returns null when unparseable.
+// Canvas results are memoized, since hulls are repainted every frame.
+const namedColorCache = new Map()
+function colorRgba(color) {
+  const v = String(color ?? '').trim()
+  const hex = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(v)
+  if (hex) {
+    let h = hex[1]
+    if (h.length <= 4) h = [...h].map((c) => c + c).join('')
+    const n = (i) => parseInt(h.slice(i, i + 2), 16)
+    return [n(0), n(2), n(4), h.length === 8 ? n(6) / 255 : 1]
+  }
+  const rgb = /^rgba?\(([^)]*)\)$/i.exec(v)
+  if (rgb) {
+    const parts = rgb[1].split(/[\s,/]+/).filter(Boolean)
+    if (parts.length < 3) return null
+    const num = (s, full) => (s.endsWith('%') ? (parseFloat(s) / 100) * full : parseFloat(s))
+    const ch = parts.slice(0, 3).map((s) => Math.round(Math.max(0, Math.min(255, num(s, 255)))))
+    const a = parts.length > 3 ? Math.max(0, Math.min(1, num(parts[3], 1))) : 1
+    return [...ch, a].some(Number.isNaN) ? null : [...ch, a]
+  }
+  if (!v) return null
+  if (namedColorCache.has(v)) return namedColorCache.get(v)
+  let ctx = null
+  try {
+    ctx = document.createElement('canvas').getContext('2d')
+  } catch {
+    ctx = null
+  }
+  if (!ctx) return null
+  // An invalid color leaves fillStyle unchanged, so two different starting
+  // values tell it apart from a valid color that equals one of them.
+  ctx.fillStyle = '#000000'
+  ctx.fillStyle = v
+  const out = String(ctx.fillStyle)
+  ctx.fillStyle = '#ffffff'
+  ctx.fillStyle = v
+  const res = out === String(ctx.fillStyle) && /^(#|rgba?\()/i.test(out) ? colorRgba(out) : null
+  namedColorCache.set(v, res)
+  return res
+}
+
+// Despite the name, takes any CSS color; the color's own alpha multiplies
+// `alpha`. Unparseable colors fall back to black.
 export function hexToRgba(hex, alpha) {
-  const r = parseInt(hex.slice(1, 3), 16) || 0
-  const g = parseInt(hex.slice(3, 5), 16) || 0
-  const b = parseInt(hex.slice(5, 7), 16) || 0
-  return `rgba(${r},${g},${b},${alpha})`
+  const [r, g, b, a] = colorRgba(hex) || [0, 0, 0, 1]
+  return `rgba(${r},${g},${b},${a === 1 ? alpha : +(alpha * a).toFixed(4)})`
 }
 
 function paintHullPath(ctx, color, opacity, style) {
@@ -264,7 +352,7 @@ function groupSortMode() {
 
 // nodes per group, as the Node groups list counts them
 function groupNodeCounts() {
-  const counts = {}
+  const counts = Object.create(null) // group names are data: no inherited keys
   cy.nodes().forEach((n) =>
     (n.data('groups') || []).forEach((g) => {
       counts[g] = (counts[g] || 0) + 1
@@ -327,7 +415,7 @@ export function buildGroupLegend() {
       '<p style="font-size:12px; color:var(--muted); margin:0;">No group matches the filter.</p>'
     return
   }
-  const counts = {}
+  const counts = Object.create(null) // group names are data: no inherited keys
   cy.nodes().forEach((n) =>
     (n.data('groups') || []).forEach((g) => {
       counts[g] = (counts[g] || 0) + 1
@@ -590,11 +678,16 @@ export function loadData(data, opts = {}) {
   legendExtra = Array.isArray(data.legendExtra) ? cleanLegendExtra(data.legendExtra) : null
   bumpDataVersion()
   S.currentLibView = null
-  S.nodeColorMap = {}
-  S.groupShapes =
-    data.groupShapes && typeof data.groupShapes === 'object' ? { ...data.groupShapes } : {}
-  S.groupAttrs =
-    data.groupAttrs && typeof data.groupAttrs === 'object' ? { ...data.groupAttrs } : {}
+  // group-keyed maps have no prototype, so a group named "constructor" is a plain key
+  S.nodeColorMap = Object.create(null)
+  S.groupShapes = Object.assign(
+    Object.create(null),
+    data.groupShapes && typeof data.groupShapes === 'object' ? data.groupShapes : {}
+  )
+  S.groupAttrs = Object.assign(
+    Object.create(null),
+    data.groupAttrs && typeof data.groupAttrs === 'object' ? data.groupAttrs : {}
+  )
   setGroupOrder(data.groupOrder)
   // give groups their palette colors in display order
   if (Array.isArray(data.groupOrder)) {
@@ -699,9 +792,12 @@ export function loadData(data, opts = {}) {
   if (!opts.positions && typeof reset3dForNewData === 'function') reset3dForNewData()
   if (opts.positions) {
     // restoring a saved view: put nodes back where they were
-    cancelFrJobs()
-    S.layoutRunSeq++
-    cy.nodes().positions((n) => opts.positions[n.id()] || n.position())
+    abortLayouts()
+    cy.nodes().positions(
+      (n) =>
+        (Object.prototype.hasOwnProperty.call(opts.positions, n.id()) && opts.positions[n.id()]) ||
+        n.position()
+    )
   } else if (layoutMode() === 'groups' && nodeCount <= LARGE_NETWORK_NODES) {
     runStrategyLayout()
   } else {

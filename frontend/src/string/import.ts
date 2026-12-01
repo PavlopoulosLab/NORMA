@@ -141,6 +141,7 @@ export async function runStringImport() {
           if (name && r.annotation) built.nodeAttrs[name].description = r.annotation
         })
       } catch (err) {
+        if (stringState.cancelled) throw err
         notes.push({
           level: 'warn',
           text: `Protein descriptions couldn't be fetched: ${err.message}`,
@@ -172,6 +173,8 @@ export async function runStringImport() {
     if (withGroupings) {
       annEntries = await fetchStringGroupings(netEntry, st, notes, task, 4)
     }
+    // fetchStringGroupings turns a failed call (Cancel included) into a note
+    if (stringState.cancelled) throw new Error('Cancelled.')
     task.step(5, 'Opening the network…')
 
     // show it

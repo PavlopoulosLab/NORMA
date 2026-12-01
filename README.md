@@ -53,7 +53,7 @@ log, security headers). The page receives its part of the settings as
 | `server.tlsCert`, `tlsKey`, `httpRedirectPort`, `hsts` | `--tls-cert`, `--tls-key`, `--http-redirect-port` | HTTPS without a proxy |
 | `server.trustProxy` | `NORMA_TRUST_PROXY` | trust `X-Forwarded-*` headers |
 | `server.accessLog` | `--access-log`, `NORMA_ACCESS_LOG` | `off`, `anonymous` (no IPs) or `full` |
-| `api.enabled`, `ttlHours`, `maxMB`, `maxSessions` | `--no-api`, `NORMA_API`, `NORMA_API_TTL_HOURS`, `NORMA_API_MAX_MB` | REST API |
+| `api.enabled`, `ttlHours`, `maxMB`, `maxSessions`, `maxTotalMB` | `--no-api`, `NORMA_API`, `NORMA_API_TTL_HOURS`, `NORMA_API_MAX_MB`, `NORMA_API_MAX_TOTAL_MB` | REST API (`maxTotalMB`, default 1024: memory for all payloads together; when full, new payloads are refused) |
 | `relays.string`, `arena3d`, `flame`, `databases` | `--no-relays`, `NORMA_RELAYS` | relays for STRING, Arena3D, Flame and the database importers |
 | `site.*` | `NORMA_CONTACT_EMAIL`, `NORMA_INSTITUTION`, `NORMA_NOTICE` | contact, institution, licence, privacy/imprint links, maintenance statement, tested browsers, notice banner |
 | `app.maxNodes`, `theme`, `startTab`, `cdnFallback` | `NORMA_MAX_NODES` | page defaults |

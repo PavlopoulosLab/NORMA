@@ -130,8 +130,19 @@ def _forward(h: Responder, req: urllib.request.Request, who: str, relay: bool = 
     h.send_bytes(status, data, ctype, relay, no_store=True)
 
 
-def _length(h: Responder) -> int:
-    return int(h.headers.get("Content-Length") or 0)
+def _length(h: Responder, relay: bool = False) -> int | None:
+    """The request's Content-Length, or None after answering 411/400 when it is
+    missing or not a plain non-negative number (read(-1) would read to the end)."""
+    raw = (h.headers.get("Content-Length") or "").strip()
+    if not raw:
+        h.send_json(411, {"message": "Send a Content-Length.", "norma_proxy": True}, relay)
+        return None
+    # at most 15 digits: far above every body limit, and int() never meets
+    # Python's 4300-digit conversion limit
+    if not (raw.isascii() and raw.isdigit()) or len(raw) > 15:
+        h.send_json(400, {"message": "Bad Content-Length.", "norma_proxy": True}, relay)
+        return None
+    return int(raw)
 
 
 def string(h: Responder, verb: str) -> None:
@@ -148,6 +159,8 @@ def string(h: Responder, verb: str) -> None:
     body = b""
     if verb == "POST":
         length = _length(h)
+        if length is None:
+            return None
         if length > MAX_BODY:
             return h.send_json(413, {"message": "The request is too large."})
         body = h.read_body(length)
@@ -182,6 +195,8 @@ def arena3d(h: Responder) -> None:
             400, {"message": "Only arena3d.org addresses can be used.", "norma_proxy": True}
         )
     length = _length(h)
+    if length is None:
+        return None
     if length > MAX_ARENA_BODY:
         return h.send_json(
             413, {"message": "The network is too large to send.", "norma_proxy": True}
@@ -213,6 +228,8 @@ def flame(h: Responder) -> None:
             400, {"message": "Only flame-enrich.org addresses can be used.", "norma_proxy": True}
         )
     length = _length(h)
+    if length is None:
+        return None
     if length > MAX_FLAME_BODY:
         return h.send_json(
             413, {"message": "The gene lists are too large to send.", "norma_proxy": True}
@@ -255,7 +272,9 @@ def database(h: Responder, verb: str) -> None:
     body = None
     headers = {"User-Agent": USER_AGENT, "Accept": h.headers.get("Accept", "application/json")}
     if verb == "POST":
-        length = _length(h)
+        length = _length(h, relay=True)
+        if length is None:
+            return None
         if length > MAX_DB_BODY:
             return h.send_json(
                 413, {"message": "The request is too large.", "norma_proxy": True}, relay=True

@@ -65,7 +65,7 @@ function clique(base: number, k: number): [number, number][] {
 // seeded two-block random graph
 function twoBlocks(size: number, pIn: number, pOut: number) {
   let s = 12345
-  const rnd = () => ((s = (s * 1103515245 + 12345) % 2147483648) / 2147483648)
+  const rnd = () => (s = (s * 1103515245 + 12345) % 2147483648) / 2147483648
   const e: [number, number][] = []
   for (let i = 0; i < 2 * size; i++)
     for (let j = i + 1; j < 2 * size; j++)

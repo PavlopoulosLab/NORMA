@@ -426,7 +426,10 @@ function glyphSvg(shape, x, y, r, fillIn, strokeIn) {
   const f = (v) => (Math.round(v * 100) / 100).toString()
   // colors go into attribute values: escape them as well as sanitizing them upstream
   const attr = (v) =>
-    String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+    String(v).replace(
+      /[&<>"']/g,
+      (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]
+    )
   const fill = attr(fillIn),
     stroke = attr(strokeIn)
   const def = shape !== 'ellipse' && cy.renderer().nodeShapes[shape]

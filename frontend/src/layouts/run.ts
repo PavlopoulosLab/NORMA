@@ -43,6 +43,15 @@ export function setLayoutBusy(busy) {
   )
 }
 
+// Stops any layout still computing (a view switch, a saved session, new
+// data) and clears its busy note, since the stopped run will not.
+export function abortLayouts() {
+  cancelFrJobs()
+  cancelCoseJob()
+  S.layoutRunSeq++
+  setLayoutBusy(false)
+}
+
 // After a layout has finished (and is still the latest one), moves nodes
 // that overlap slightly apart, unless "Separate overlapping nodes after each
 // layout" is off.
@@ -64,6 +73,8 @@ async function runComputedLayout(compute) {
   })
   // let the busy note paint before any work on the page starts
   await new Promise((r) => setTimeout(r, 0))
+  // aborted meanwhile (view switch, Save session): don't start the work at all
+  if (run !== S.layoutRunSeq) return
   let applied = false
   try {
     const positions = await compute()

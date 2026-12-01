@@ -4,7 +4,7 @@ import { cy } from '../cy'
 import { el3, net3d, requestRender3d } from './state'
 import { fit3d, wrapAngle } from './camera'
 import { render3d } from './draw'
-import { runLayout3d, updateSpread3dReadout } from './layouts'
+import { clearLayoutBusy3d, runLayout3d, updateSpread3dReadout } from './layouts'
 import { updateZoomReadout } from '../profiler'
 
 /* ---------- entering and leaving the 3D tab ---------- */
@@ -62,6 +62,7 @@ export function restore3d(state) {
   updateSpread3dReadout()
   net3d.cacheDirty = true
   net3d.layoutSeq++
+  clearLayoutBusy3d()
   if (net3d.active) {
     if (!net3d.hasLayout && cy.nodes().length) {
       cy.nodes().forEach((n) => {
@@ -82,6 +83,7 @@ export function reset3dForNewData() {
   net3d.hasLayout = false
   net3d.cacheDirty = true
   net3d.layoutSeq++
+  clearLayoutBusy3d()
   if (net3d.active && cy.nodes().length) {
     cy.nodes().forEach((n) => {
       const p = n.position()

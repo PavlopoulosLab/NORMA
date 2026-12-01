@@ -2,6 +2,7 @@
 // ponytail: split verbatim from the former single-file script; typed one file at a time (remove @ts-nocheck as it lands)
 import { STRING_CALLER, STRING_PRIOR } from '../view3d/export'
 import { readTextWithProgress } from '../layouts/controls'
+import { NORMA_CFG } from '../config'
 
 /* ---------- requests ---------- */
 export const stringState = { busy: false, abort: null, lastCall: 0, versions: new Map() }
@@ -26,13 +27,42 @@ export async function resolveStringRoute() {
       const r = await fetch('string-api/ping', { signal: ctl.signal, cache: 'no-store' })
       clearTimeout(t)
       const j = r.ok ? await r.json() : null
-      if (j && j.norma_proxy) stringRoute.mode = 'proxy'
+      // the ping also answers when only the other relays are on
+      if (j && j.norma_proxy && !(j.relays && j.relays.string === false)) stringRoute.mode = 'proxy'
     } catch (e) {
       /* no relay: go direct */
     }
   }
   updateStringConnectState()
   return stringRoute.mode
+}
+
+// The Arena3D, Flame and database relays each follow their own switch
+// (relays.<name> in the settings and on the server), not the STRING Connect choice.
+let serverRelays = null
+
+export async function resolveRelayRoute(name) {
+  if (NORMA_CFG.features.relays[name] === false) return 'direct'
+  if (!/^https?:$/.test(location.protocol)) return 'direct'
+  if (!serverRelays)
+    serverRelays = (async () => {
+      try {
+        const ctl = new AbortController()
+        const t = setTimeout(() => ctl.abort(), 2500)
+        const r = await fetch('string-api/ping', { signal: ctl.signal, cache: 'no-store' })
+        clearTimeout(t)
+        const j = r.ok ? await r.json() : null
+        if (!j || !j.norma_proxy) return {}
+        // older servers answer the ping without the list: all relays on
+        return j.relays || { string: true, arena3d: true, flame: true, databases: true }
+      } catch (e) {
+        // a timeout or network error is not an answer: go direct this time,
+        // but ask again on the next call instead of keeping the failure
+        serverRelays = null
+        return {}
+      }
+    })()
+  return (await serverRelays)[name] ? 'proxy' : 'direct'
 }
 
 export function updateStringConnectState() {
@@ -55,20 +85,31 @@ export function stringBase() {
 }
 
 export async function stringCall(method, params, { onBytes = null } = {}) {
-  // one second between calls, as STRING asks
+  // Cancel aborts this controller, so it is in place before the first await
+  const controller = new AbortController()
+  stringState.abort = controller
+  const checkCancelled = () => {
+    if (stringState.cancelled) throw new Error('Cancelled.')
+  }
+  checkCancelled()
+  // one second between calls, as STRING asks (Cancel ends the wait early)
   const wait = stringState.lastCall + 1050 - Date.now()
-  if (wait > 0) await new Promise((r) => setTimeout(r, wait))
+  if (wait > 0)
+    await new Promise((r) => {
+      const t = setTimeout(r, wait)
+      controller.signal.addEventListener('abort', () => (clearTimeout(t), r()), { once: true })
+    })
+  checkCancelled()
   stringState.lastCall = Date.now()
   // The body is sent as a plain string: some environments pass fetch
   // requests on with postMessage, which can't copy URLSearchParams objects.
   const body = new URLSearchParams({ ...params, caller_identity: STRING_CALLER }).toString()
   const route = await resolveStringRoute()
+  checkCancelled()
   const url =
     route === 'proxy'
       ? `string-api/json/${method}?upstream=${encodeURIComponent(stringBase())}`
       : `${stringBase()}/api/json/${method}`
-  const controller = new AbortController()
-  stringState.abort = controller
   const timer = setTimeout(() => controller.abort(), 90000)
   let response
   try {
@@ -135,6 +176,7 @@ export async function stringVersion() {
     stringState.versions.set(base, info)
     return info
   } catch (err) {
+    if (stringState.cancelled) throw err
     return { version: null, address: null }
   }
 }
