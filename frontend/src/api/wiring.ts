@@ -369,15 +369,15 @@ export async function apiFromLocation() {
 
 // Any page that holds a reference to NORMA (its opener, a page that frames
 // it, a tab it opened) can post norma:load. A session replaces every view and
-// file, so when there is work on the page the user is asked first; an
-// approval holds for that origin until the page is reloaded. Opaque origins
-// ("null": local files, sandboxed frames) cannot be told apart, so they are
-// asked every time.
-const approvedOrigins = new Set()
-// a Cancel also holds until reload, so a page can't reopen the question in a
-// loop; and an origin waiting for an answer gets no second question
-const declinedOrigins = new Set()
-const pendingOrigins = new Set()
+// file, so when there is work on the page the user is asked first. The answer
+// holds until the page is reloaded: Load lets that sender send more sessions,
+// Cancel declines them, so it can't reopen the question in a loop; a sender
+// waiting for an answer gets no second question. Senders are told apart by
+// origin; pages without one ("null": local files, sandboxed frames) by their
+// window, so one such page's answer doesn't apply to another.
+const approvedSenders = new Set()
+const declinedSenders = new Set()
+const pendingSenders = new Set()
 let askQueue = Promise.resolve()
 
 export function pageHasWork() {
@@ -392,16 +392,19 @@ function isSessionPayload(p) {
   return !!p && typeof p === 'object' && (isSessionObject(p) || isSessionObject(p.session))
 }
 
-// resolves true when the user lets `origin` replace the page's work
-export function askApiReplace(origin) {
-  // an approved origin needs no answer, so it never waits behind (or is
+// resolves true when the user lets the sender replace the page's work;
+// source is the sending window (e.source), used for pages without an origin
+export function askApiReplace(origin: string, source: unknown = null) {
+  const key = origin !== 'null' ? origin : source && typeof source === 'object' ? source : null
+  // an approved sender needs no answer, so it never waits behind (or is
   // turned away by) another page's open question
-  if (origin !== 'null' && approvedOrigins.has(origin)) return Promise.resolve(true)
-  if (declinedOrigins.has(origin) || pendingOrigins.has(origin)) return Promise.resolve(false)
-  pendingOrigins.add(origin)
+  if (key !== null && approvedSenders.has(key)) return Promise.resolve(true)
+  if (key !== null && (declinedSenders.has(key) || pendingSenders.has(key)))
+    return Promise.resolve(false)
+  if (key !== null) pendingSenders.add(key)
   const run = () =>
     new Promise((resolve) => {
-      if (origin !== 'null' && approvedOrigins.has(origin)) return resolve(true)
+      if (key !== null && approvedSenders.has(key)) return resolve(true)
       const dlg = document.getElementById('apiLoadDialog')
       const load = document.getElementById('btnApiLoadAccept')
       const cancel = document.getElementById('btnApiLoadCancel')
@@ -413,8 +416,7 @@ export function askApiReplace(origin) {
           if (typeof dlg.close === 'function') dlg.close()
           else dlg.removeAttribute('open')
         }
-        if (ok && origin !== 'null') approvedOrigins.add(origin)
-        if (!ok) declinedOrigins.add(origin)
+        if (key !== null) (ok ? approvedSenders : declinedSenders).add(key)
         resolve(ok)
       }
       load.onclick = () => finish(true)
@@ -426,7 +428,9 @@ export function askApiReplace(origin) {
       if (typeof dlg.showModal === 'function') dlg.showModal()
       else dlg.setAttribute('open', '')
     })
-  const asked = askQueue.then(run).finally(() => pendingOrigins.delete(origin))
+  const asked = askQueue.then(run).finally(() => {
+    if (key !== null) pendingSenders.delete(key)
+  })
   askQueue = asked.catch(() => {})
   return asked
 }
@@ -598,7 +602,7 @@ export function init() {
       if (
         isSessionPayload(payload) &&
         pageHasWork() &&
-        !(await askApiReplace(e.origin && e.origin !== 'null' ? e.origin : 'null'))
+        !(await askApiReplace(e.origin && e.origin !== 'null' ? e.origin : 'null', e.source))
       ) {
         reply({ type: 'norma:loaded', ok: false, error: 'The user declined' })
         return

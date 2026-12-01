@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, expect, test, vi } from 'vitest'
-import { init, normaApiLoad } from './wiring'
+import { askApiReplace, init, normaApiLoad } from './wiring'
 import { addNormaEntry, libSelection, normaLibrary } from '../layouts/controls'
 import { init as initStringImporter } from '../string/wiring'
 
@@ -186,4 +186,21 @@ test('an approved origin is not turned away while another page waits for an answ
   expect(answers(spy, 23)[0]).toMatchObject({ ok: true })
   document.getElementById('btnApiLoadCancel')!.click()
   await vi.waitFor(() => expect(answers(spy, 21)).toHaveLength(1))
+})
+
+test('pages without an address are told apart by their window', async () => {
+  const fileA = {} as Window
+  const fileB = {} as Window
+  // file A asks and is declined
+  const a = askApiReplace('null', fileA)
+  await vi.waitFor(() => expect(dialog().open).toBe(true))
+  document.getElementById('btnApiLoadCancel')!.click()
+  expect(await a).toBe(false)
+  // A is now declined without a dialog, but B (another local file) is still asked
+  expect(await askApiReplace('null', fileA)).toBe(false)
+  const b = askApiReplace('null', fileB)
+  await vi.waitFor(() => expect(dialog().open).toBe(true))
+  document.getElementById('btnApiLoadAccept')!.click()
+  expect(await b).toBe(true)
+  expect(await askApiReplace('null', fileB)).toBe(true)
 })

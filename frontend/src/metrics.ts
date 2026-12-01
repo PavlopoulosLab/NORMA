@@ -1424,7 +1424,9 @@ export function normalizeSpacing(positions, spacing) {
 }
 
 // Moves the nodes to the given positions; resolves when they have arrived.
-export function applyPositions(positions) {
+// onLayout receives the animated layout, so a caller can stop it (an undo or
+// a view restore during the 500 ms animation would otherwise be overwritten)
+export function applyPositions(positions, onLayout = null) {
   const layout = cy.layout({
     name: 'preset',
     positions: (node) => positions[node.id()] || node.position(),
@@ -1434,6 +1436,7 @@ export function applyPositions(positions) {
     padding: 50,
   })
   const done = layout.promiseOn('layoutstop')
+  if (onLayout) onLayout(layout)
   layout.run()
   return done
 }

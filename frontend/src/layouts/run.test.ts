@@ -89,11 +89,29 @@ function smallGraph() {
 
 const snapshot = () => JSON.stringify(cy.nodes().map((n) => n.position()))
 
+// Starts an animated cose and reports whether it has finished. The tests
+// below interrupt it mid-way, so they check it is still running then:
+// otherwise they would pass without testing anything.
+function startCose() {
+  let finished = false
+  const onStop = (e: { layout?: { options?: { name?: string } } }) => {
+    if (e.layout && e.layout.options && e.layout.options.name === 'cose') finished = true
+  }
+  cy.on('layoutstop', onStop as never)
+  runLayout('cose')
+  return {
+    running: () => !finished,
+    done: () => cy.off('layoutstop', onStop as never),
+  }
+}
+
 test('restoring positions mid-way through an animated cose layout keeps them (undo)', async () => {
   smallGraph()
-  runLayout('cose')
+  const cose = startCose()
   await wait(50)
+  expect(cose.running(), 'cose finished before the test could interrupt it').toBe(true)
   abortLayouts()
+  cose.done()
   cy.nodes().positions(() => ({ x: 1, y: 2 }))
   const restored = snapshot()
   await wait(600)
@@ -102,9 +120,11 @@ test('restoring positions mid-way through an animated cose layout keeps them (un
 
 test('a new layout stops an animated one still running', async () => {
   smallGraph()
-  runLayout('cose')
+  const cose = startCose()
   await wait(50)
+  expect(cose.running(), 'cose finished before the test could interrupt it').toBe(true)
   runLayout('grid')
+  cose.done()
   await wait(1500) // both would be over by now
   const after = snapshot()
   // where the grid layout puts the nodes, whatever their positions were
@@ -139,4 +159,30 @@ test('a group layout with no active groups explains its fallback after it finish
     st.autoSeparate = before
     box.checked = wasChecked
   }
+})
+
+test('the animation that ends a computed layout is stopped by an abort (undo, view restore)', async () => {
+  cy.elements().remove()
+  const ids = Array.from({ length: 12 }, (_, i) => `n${i}`)
+  cy.add(ids.map((id) => ({ group: 'nodes' as const, data: { id }, position: { x: 0, y: 0 } })))
+  cy.add(
+    ids.slice(1).map((id, i) => ({
+      group: 'edges' as const,
+      data: { id: `e${i}`, source: ids[i], target: id },
+    }))
+  )
+  const at = () =>
+    cy.nodes().map((n) => `${n.position('x').toFixed(3)},${n.position('y').toFixed(3)}`)
+  const start = at().join(' ')
+  const started = new Promise((r) => cy.one('layoutstart', r))
+  runLayout('fr')
+  // the final 500 ms animation: Cytoscape briefly places the nodes at their
+  // targets when it starts (to fit the view), so look a little later
+  await started
+  await wait(120)
+  expect(at().join(' ')).not.toBe(start)
+  abortLayouts()
+  const stopped = at().join(' ')
+  await wait(700)
+  expect(at().join(' ')).toBe(stopped)
 })

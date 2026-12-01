@@ -37,6 +37,14 @@
   resized from the keyboard; the choice is remembered in the browser.
 
 ### Changed
+- **Code review (December 2026)**: a review of the whole code base by subsystem, each finding checked by independent reviewers, fixed 60 problems (6 high, 18 medium, 36 low), each with a regression test. Changes users and deployers will notice:
+  - Leiden and Markov clustering (MCL) give different, correct communities: Leiden no longer stops after its first level, and MCL no longer splits cliques into single nodes or shatters dense networks.
+  - Before another web page replaces your session through `postMessage`, NORMA asks, naming the page. Load trusts that page until NORMA is reloaded, Cancel declines its sessions until then, and loads into an empty page are not questioned. Double-encoded payloads are refused.
+  - Shared API links (`POST /api/external`): one address holds at most 5% of the store at a time (429 beyond that); when the store is full, the oldest links of the address holding the most are dropped first. A new `api.maxTotalMB` setting (`NORMA_API_MAX_TOTAL_MB`, default 1024) caps their total size.
+  - Relays follow a redirect only within their own allowlist, refuse `.`/`..` path segments (also encoded or as `..;`), and reject a missing, negative or malformed `Content-Length`. Each relay follows its own `relays.<name>` switch, and the page uses a relay only while it answers as NORMA's.
+  - `server.accessLog` must be `full`, `anonymous` or `off` (older spellings such as `false` or `Anonymous` still work); `NORMA_ACCESS_LOG=off` now turns the log off, and fractional `NORMA_API_*` values are accepted.
+  - Without `publicUrl`, the HTTP-to-HTTPS redirect uses the address the visitor typed instead of `localhost`.
+  - Group outlines and fog have rounded corners and no longer vanish for groups whose nodes lie in a row.
 
 - Pie-chart nodes (group colors) are the default node fill, also when an expression file is
   selected; its colors or values are chosen under Node fill.
@@ -60,6 +68,11 @@
   importers. Runs on a computer, as a public server or opened straight from disk.
 
 ### Fixed
+- From the December 2026 code review (see Changed):
+  - Security: script in a saved view's status or in a legend color of a link, file or postMessage payload ran in the page; one silent connection blocked every HTTPS client; percent-encoded paths got past the static blocklist; Arena3D/Flame answer links were opened without a scheme check; session keys such as `__proto__` changed every object in the page.
+  - Results: OmniPath found nothing for mouse and rat symbols; QuickGO annotations were cut at 25 pages without a note; the shortest-path filter mixed up edge directions; edges between nodes sharing groups were counted twice in the group network; bundling at 0% acted as 50%; enrichment tested groups against their own terms; benchmark times included repaints; spacing normalization squeezed large layouts.
+  - Robustness: loading 10,000 nodes froze the page for about a minute; node or group names such as `constructor` broke the view; weighted edge widths failed above about 120,000 edges; XML exports (SVG, GraphML, GEXF) kept characters XML forbids.
+  - Interaction: Run layout (2D and 3D) stayed disabled after a view switch; Cancel was ignored at some STRING and database steps; animated layouts kept moving nodes after an undo or a new layout; saving a session no longer stops a running layout; plus smaller fixes to 3D picking and exports, the GO-CAM model filter, the theme selector, the rename box and the "What next?" card.
 - Narrow browser windows: the View list no longer slides under the Grouping label; both lists shrink with the window, and below 1,200 px the View/Grouping labels keep only their icons so the whole header fits.
 - The "Size" separator sat inside the Nodes section above its title, so the section opened with the
   separator first; it is now above the section.

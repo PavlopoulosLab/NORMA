@@ -106,7 +106,7 @@ async function runComputedLayout(compute, notes = []) {
     const positions = await compute()
     if (run !== S.layoutRunSeq || cy.nodes().length !== nodeCount) return
     if (positions) {
-      await applyPositions(positions)
+      await applyPositions(positions, trackCyLayout)
       applied = true
     }
   } catch (err) {
