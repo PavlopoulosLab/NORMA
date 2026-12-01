@@ -233,3 +233,53 @@ def test_ping_reports_each_relay(norma):
     assert norma.json("/string-api/json/network")[0] == 404
     config.CONFIG["relays"] = dict.fromkeys(config.CONFIG["relays"], False)
     assert norma.json("/string-api/ping")[0] == 404
+
+
+def _q(url):
+    return urllib.parse.quote(url, safe="")
+
+
+def test_relays_follow_redirects_only_within_the_allowlist(norma, upstream):
+    # a redirect inside the allowlist is followed
+    status, _, obj = norma.json(
+        "/db-api/fetch?url=" + _q(upstream + "/db/redirect?to=" + _q(upstream + "/db/next"))
+    )
+    assert status == 200 and obj["path"] == "/db/next"
+    # one that leaves it (another path, or another host) is not
+    other = upstream.replace("127.0.0.1", "localhost")
+    for to in (upstream + "/internal", other + "/db/x"):
+        status, _, body = norma.request(
+            "/db-api/fetch?url=" + _q(upstream + "/db/redirect?to=" + _q(to))
+        )
+        assert status == 502 and b"not allowed" in body, to
+    # the STRING, Arena3D and Flame relays: their allowlist is the upstream's origin
+    status, _, obj = norma.json(
+        "/string-api/json/network?upstream=" + upstream + "&redirect_to=" + _q(upstream + "/ok")
+    )
+    assert status == 200 and obj["path"] == "/ok" and obj["method"] == "GET"
+    status, _, body = norma.request(
+        "/string-api/json/network?upstream=" + upstream + "&redirect_to=" + _q(other + "/x")
+    )
+    assert status == 502 and b"not allowed" in body
+    for path in ("/arena3d-api/external", "/flame-api/legacy"):
+        status, _, body = norma.request(
+            path + "?upstream=" + upstream,
+            method="POST",
+            body={"redirect_to": other + "/x"},
+        )
+        assert status == 502 and b"not allowed" in body, path
+
+
+def test_db_relay_rejects_dot_segments(norma, upstream):
+    for target in (
+        upstream + "/db/../internal",
+        upstream + "/db/%2e%2e/internal",
+        upstream + "/db/%2E%2E%2Finternal",
+        "https://reactome.org/ContentService/../x",
+        "https://omnipathdb.org/./x",
+        # Java servers strip ';params' and then resolve the dots
+        "https://reactome.org/ContentService/..;/other-app/path",
+        "https://reactome.org/ContentService/%2e%2e;x/other",
+    ):
+        status, _, obj = norma.json("/db-api/fetch?url=" + _q(target))
+        assert status == 400 and obj["norma_proxy"] is True, target

@@ -6,13 +6,19 @@ import { exportFrame, exportPixelSize, hullMarginModel } from './draw'
 import { hullPathData, hullShapes } from './shading'
 
 /* ---------- SVG ---------- */
-const svgEsc = (v) =>
-  String(v).replace(
-    /[&<>"]/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]
-  )
+// XML 1.0 forbids most control characters even when escaped, so drop them
+export const svgEsc = (v) =>
+  String(v)
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, '')
+    .replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 
 const fmt = (v) => (Math.round(v * 100) / 100).toString()
+
+// Labels fade with their element, as Cytoscape draws them: opacity x text-opacity.
+const labelOpacityAttr = (ele) => {
+  const a = ele.effectiveOpacity() * ele.pstyle('text-opacity').value
+  return a < 1 ? ` opacity="${fmt(a)}"` : ''
+}
 
 function nodeShapeSvg(n, fill, strokeAttrs) {
   const shape = n.style('shape')
@@ -242,7 +248,7 @@ export function buildSvg(opts) {
           label,
           pos.x,
           pos.y,
-          ' text-anchor="middle" dominant-baseline="central"',
+          ` text-anchor="middle" dominant-baseline="central"${labelOpacityAttr(e)}`,
           e.pstyle('font-size').pfValue,
           e.style('color'),
           e.style('text-background-color'),
@@ -301,7 +307,7 @@ export function buildSvg(opts) {
           label,
           x,
           y,
-          ` text-anchor="${anchor}" dominant-baseline="${baseline}"`,
+          ` text-anchor="${anchor}" dominant-baseline="${baseline}"${labelOpacityAttr(n)}`,
           n.pstyle('font-size').pfValue,
           n.style('color'),
           n.style('text-outline-color'),

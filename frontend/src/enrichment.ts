@@ -202,6 +202,16 @@ function runEnrichment() {
   const termList = [...terms]
     .map(([name, set]) => ({ name, set: new Set([...set].filter((id) => universe.has(id))) }))
     .filter((t) => t.set.size >= minOverlap)
+  // sets and terms from the same grouping: a set is trivially enriched for its
+  // own term. The view's groups come from the annotation file it shows, and
+  // carry that file's group names as ids (labelled by groupLabel).
+  const ownAnnotation = S.currentLibView && S.currentLibView.annotation
+  const source = (v) => (v === 'view' && ownAnnotation ? ownAnnotation : v)
+  const sameSource =
+    setsMode === 'groups' &&
+    source(document.getElementById('gaSetsFrom').value) === source(termChoice)
+  const isOwnTerm = (term, set) =>
+    term === set || groupLabel(term) === set || term === groupLabel(set)
   const rows = []
   let tested = 0
   tests.forEach((t) => {
@@ -219,15 +229,7 @@ function runEnrichment() {
           genes: [...term.set].filter((id) => t.members.has(id)),
         }
       })
-      .filter(
-        (c) =>
-          c.k >= 1 &&
-          !(
-            setsMode === 'groups' &&
-            c.term === t.name &&
-            document.getElementById('gaSetsFrom').value === termChoice
-          )
-      )
+      .filter((c) => c.k >= 1 && !(sameSource && isOwnTerm(c.term, t.name)))
     const ps = cand.map((c) => hypergeomUpper(c.k, N, c.K, n))
     const qs = benjaminiHochberg(ps)
     tested += cand.length
@@ -740,11 +742,14 @@ function addFramesFromFiles() {
    sizes and positions (Gephi), SIF (Cytoscape) and Cytoscape JSON
    (.cyjs, Cytoscape desktop and Cytoscape.js).
    ============================================================ */
-function xmlEsc(v) {
-  return String(v).replace(
-    /[&<>"']/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]
-  )
+// XML 1.0 forbids most control characters even when escaped, so drop them
+export function xmlEsc(v) {
+  return String(v)
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, '')
+    .replace(
+      /[&<>"']/g,
+      (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]
+    )
 }
 
 function exportModel() {
@@ -1025,7 +1030,7 @@ function exportOtherFormat(kind) {
 const SESSION_FORMAT = 'norma3-session'
 
 function sessionObject() {
-  captureActiveView()
+  captureActiveView({ leaving: false }) // saving keeps working in this view
   const lib = {}
   Object.keys(normaLibrary).forEach((kind) => {
     lib[kind] = normaLibrary[kind].map((e) => {
@@ -1083,7 +1088,17 @@ export function loadSession(obj) {
   kinds.forEach((kind) => {
     rebuilt[kind] = []
     ;((obj.library && obj.library[kind]) || []).forEach((saved) => {
-      const parsed = NORMA_PARSERS[kind](saved.text, saved.options || {})
+      // annotations whose member ids the text form can't hold (commas) carry
+      // their groups as they are; otherwise the text is parsed again
+      const exact =
+        kind === 'annotation' && Array.isArray(saved.exactGroups)
+          ? saved.exactGroups
+              .filter((g) => g && typeof g === 'object' && Array.isArray(g.members))
+              .map((g) => ({ name: String(g.name ?? ''), members: g.members.map(String) }))
+          : null
+      const parsed = exact
+        ? { groups: exact, notes: [], summary: plural(exact.length, 'group') }
+        : NORMA_PARSERS[kind](saved.text, saved.options || {})
       rebuilt[kind].push({ ...saved, parsed })
       const n = parseInt(String(saved.id).replace(/\D/g, ''), 10)
       if (Number.isFinite(n)) maxSeq = Math.max(maxSeq, n)
@@ -1367,6 +1382,14 @@ async function runRuntimeTable() {
       {
         level: runtimeState.cancel ? 'warn' : 'ok',
         text: `${runtimeState.cancel ? 'Stopped' : 'Done'}: timed ${plural(runtimeState.rows.length, 'network')} in this browser (${navigator.hardwareConcurrency || '?'} logical processors). Rendering time depends on the screen and is not included.${Number.isFinite(heapMb()) ? '' : ' This browser does not report memory use.'}`,
+      },
+    ])
+    document.getElementById('btnRuntimeTsv').disabled = !runtimeState.rows.length
+  } catch (err) {
+    setStatus('runtimeStatus', [
+      {
+        level: 'error',
+        text: `Timing stopped (${err && err.message ? err.message : err}).${runtimeState.rows.length ? ` The ${plural(runtimeState.rows.length, 'network')} timed so far can still be downloaded.` : ''}`,
       },
     ])
     document.getElementById('btnRuntimeTsv').disabled = !runtimeState.rows.length
@@ -1656,16 +1679,22 @@ async function dbFetch(
   } = {}
 ) {
   const route = await resolveRelayRoute('databases')
+  // Cancel pressed while the route was being decided: this request has no
+  // controller to abort yet, so don't start it at all
+  if (dbState.cancelled && dbState.cancelled[key]) throw new Error('Cancelled.')
   const target = route === 'proxy' ? `db-api/fetch?url=${encodeURIComponent(url)}` : url
   const headers = { Accept: accept }
   if (contentType) headers['Content-Type'] = contentType
   const ctl = new AbortController()
-  dbState.abort[key] = ctl
+  // several requests of one importer can run at once (dbMap): Cancel aborts all
+  if (!dbState.abort[key]) dbState.abort[key] = new Set()
+  dbState.abort[key].add(ctl)
   const timer = setTimeout(() => ctl.abort(), 120000)
   let response
   try {
     response = await fetch(target, { method, headers, body, signal: ctl.signal })
   } catch (err) {
+    dbState.abort[key].delete(ctl)
     if (err.name === 'AbortError')
       throw new Error(
         dbState.cancelled && dbState.cancelled[key]
@@ -1682,10 +1711,25 @@ async function dbFetch(
   }
   // download progress, except for the many small requests of dbMap (counted there)
   const task = dbState.task[key]
-  const body2 = await readTextWithProgress(
-    response,
-    task && !dbState.mapping[key] ? (got, total) => task.bytes(got, total) : null
-  )
+  let body2
+  try {
+    body2 = await readTextWithProgress(
+      response,
+      task && !dbState.mapping[key] ? (got, total) => task.bytes(got, total) : null
+    )
+  } catch (err) {
+    // Cancel (or the time limit) can land while the answer is still being
+    // read: report it as that, not as a failure of the service
+    if (ctl.signal.aborted || (err && err.name === 'AbortError'))
+      throw new Error(
+        dbState.cancelled && dbState.cancelled[key]
+          ? 'Cancelled.'
+          : `${DB_LABELS[key]} did not answer within 2 minutes.`
+      )
+    throw err
+  } finally {
+    dbState.abort[key].delete(ctl)
+  }
   if (!response.ok) {
     // the answer did not come from NORMA's relay (the ping was forwarded but
     // db-api/ is not): stop using the relay and send this request directly
@@ -1793,7 +1837,7 @@ async function dbRun(key, fn) {
 
 export function dbCancel(key) {
   dbState.cancelled[key] = true
-  if (dbState.abort[key]) dbState.abort[key].abort()
+  if (dbState.abort[key]) dbState.abort[key].forEach((ctl) => ctl.abort())
 }
 
 const dbSafe = (s) =>
@@ -2881,7 +2925,7 @@ export async function goLoadModels() {
   })
 }
 
-const goState = { models: [], titleTimer: null }
+export const goState = { models: [], titleTimer: null }
 
 const goModelsFound = () => [
   {

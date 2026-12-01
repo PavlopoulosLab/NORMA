@@ -350,12 +350,14 @@ export function renderProfilerResults(results) {
           const nameCell = inView
             ? `<button type="button" class="linkish" data-node="${escapeHtml(id)}" title="Show in the network">${escapeHtml(id)}</button>`
             : escapeHtml(id)
-          return `<tr><td>${nameCell}</td><td class="num">${escapeHtml(formatStat(s.degree[i]))}</td><td class="num">${s.betweenness ? escapeHtml(formatStat(s.betweenness[i])) : '—'}</td><td class="num">${s.closeness ? escapeHtml(formatStat(s.closeness[i])) : '—'}</td></tr>`
+          const ccCell =
+            by === 'clustering' ? `<td class="num">${escapeHtml(formatStat(values[i]))}</td>` : ''
+          return `<tr><td>${nameCell}</td><td class="num">${escapeHtml(formatStat(s.degree[i]))}</td><td class="num">${s.betweenness ? escapeHtml(formatStat(s.betweenness[i])) : '—'}</td><td class="num">${s.closeness ? escapeHtml(formatStat(s.closeness[i])) : '—'}</td>${ccCell}</tr>`
         })
         .join('')
       card.insertAdjacentHTML(
         'beforeend',
-        `<div class="table-wrap"><table class="data"><thead><tr><th>Node</th><th>Degree</th><th>Betweenness</th><th>Closeness</th></tr></thead><tbody>${rows}</tbody></table></div>`
+        `<div class="table-wrap"><table class="data"><thead><tr><th>Node</th><th>Degree</th><th>Betweenness</th><th>Closeness</th>${by === 'clustering' ? '<th>Clustering</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>`
       )
       cCards.appendChild(card)
     })
@@ -628,6 +630,11 @@ function addCommunitiesAsAnnotation(result) {
     annotationText(groups),
     ''
   )
+  // node ids may contain commas, which the text form splits on; such groups
+  // are also kept as they are, so a saved session restores them exactly
+  entry.parsed = { groups, notes: [], summary: plural(groups.length, 'group') }
+  if (groups.some((g) => g.members.some((m) => /[,\t\r\n]/.test(m))))
+    entry.exactGroups = groups.map((g) => ({ name: g.name, members: [...g.members] }))
   libSelection.annotation = entry.id
   renderLibraryLists()
   const notes = [
@@ -1346,7 +1353,8 @@ export function applyBundleResult() {
 async function runBundling() {
   if (!bundlingOn()) return
   const edges = cy.edges(':visible').filter((e) => e.data('source') !== e.data('target'))
-  const strength = (parseFloat(document.getElementById('bundleStrength').value) || 50) / 100
+  const raw = parseFloat(document.getElementById('bundleStrength').value)
+  const strength = (Number.isFinite(raw) ? raw : 50) / 100
   const signature =
     strength +
     '|' +
@@ -2035,11 +2043,14 @@ export function activeView() {
   return views.find((v) => v.id === S.activeViewId) || null
 }
 
-export function captureActiveView() {
+// leaving: the view is about to be replaced (view switch, new view), so any
+// layout still running is stopped. Captures that stay in the view (Save
+// session, deleting files) pass leaving: false and let it finish.
+export function captureActiveView({ leaving = true } = {}) {
   const v = activeView()
   if (!v) return
   flushHistory()
-  abortLayouts()
+  if (leaving) abortLayouts()
   const positions = {}
   cy.nodes().forEach((n) => {
     const p = n.position()
@@ -2068,8 +2079,16 @@ export function captureActiveView() {
     spread: parseFloat(document.getElementById('spreadSlider').value) || 0,
     groupFilter: document.getElementById('groupFilter').value,
     status: statusNotes(document.getElementById('normaStatus')),
-    view3d: capture3d(),
+    view3d: capture3d({ leaving }),
   }
+  // kept in memory only (not saved in sessions): returning to 1x after
+  // switching views restores the exact positions
+  Object.defineProperty(v.state, 'spreadBase', {
+    value: spreadBase ? { ...spreadBase } : null,
+    writable: true, // still assignable later; only kept out of saved sessions
+    configurable: true,
+    enumerable: false,
+  })
 }
 
 export function clearCanvas() {

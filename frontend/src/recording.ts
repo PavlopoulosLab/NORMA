@@ -221,8 +221,9 @@ export function init() {
 
   cy.on('dragfree', 'node', noteChange)
 
-  cy.on('layoutstop', () => {
-    S.cyLayoutsRunning = Math.max(0, S.cyLayoutsRunning - 1)
+  cy.on('layoutstop', (e) => {
+    S.runningCyLayouts.delete(e.layout || e.target)
+    S.cyLayoutsRunning = S.runningCyLayouts.size
     if (S.historySuspended) return
     // a layout the user started belongs to the open entry; one that ran by
     // itself (e.g. when data loads) just moves the starting point

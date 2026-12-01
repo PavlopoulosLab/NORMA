@@ -8,6 +8,7 @@ import os
 import sys
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import pytest
@@ -16,12 +17,34 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) 
 from norma import api, config, handler, relays, static  # noqa: E402
 
 
+def _redirect_target(path, body):
+    """Where the echo server should redirect to: ?to=... on a /redirect path, or a
+    redirect_to field in a form or JSON body (the STRING, Arena3D and Flame relays
+    choose the upstream path themselves)."""
+    split = urllib.parse.urlsplit(path)
+    if split.path.endswith("/redirect"):
+        return (urllib.parse.parse_qs(split.query).get("to") or [""])[0]
+    text = body.decode("utf-8", "replace")
+    try:
+        obj = json.loads(text)
+    except ValueError:
+        return (urllib.parse.parse_qs(text).get("redirect_to") or [""])[0]
+    return obj.get("redirect_to", "") if isinstance(obj, dict) else ""
+
+
 class _Echo(http.server.BaseHTTPRequestHandler):
     """Answers every request with a JSON description of what it received."""
 
     def _reply(self):
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else b""
+        to = _redirect_target(self.path, body)
+        if to:
+            self.send_response(302)
+            self.send_header("Location", to)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if self.path.endswith("/fail"):
             data = b"upstream says no"
             self.send_response(503)

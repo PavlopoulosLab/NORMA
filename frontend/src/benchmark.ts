@@ -127,6 +127,7 @@ export async function runLayoutBenchmark() {
       await nextPaint()
       const runs = []
       for (let k = 0; k < repeats; k++) {
+        if (benchState.cancel) break
         const t0 = performance.now()
         let pos
         S.layoutProgress = makeLayoutProgress((f) =>
@@ -139,9 +140,9 @@ export async function runLayoutBenchmark() {
         } finally {
           S.layoutProgress = null
         }
+        const ms = performance.now() - t0
         show((li + (k + 1) / repeats) / BENCH_LAYOUTS.length)
         await nextPaint()
-        const ms = performance.now() - t0
         if (!pos) continue
         runs.push({
           ms,
@@ -149,6 +150,7 @@ export async function runLayoutBenchmark() {
           ...topologyFidelity(pos, graph.nodeIds, graph.edges),
         })
       }
+      if (benchState.cancel && !runs.length) break
       const agg = (key) => {
         const vals = runs.map((r) => r[key]).filter(Number.isFinite)
         if (!vals.length) return { mean: NaN, sd: NaN }

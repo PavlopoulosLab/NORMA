@@ -17,7 +17,7 @@ import { dataVersion } from './demo_downloads'
 import { downloadText, fileStem, plural, setStatus } from './layouts/controls'
 import { drawGroupHulls, hexToRgba, hullCanvasCss } from './hulls'
 import { edgeIsDirected } from './export/dialog'
-import { resolveRelayRoute } from './string/requests'
+import { openBlankTab, resolveRelayRoute, webUrl } from './string/requests'
 import { rgbOf } from './view3d/state'
 import { shownEdges, shownNodes } from './metrics'
 
@@ -458,14 +458,9 @@ export async function openInArena3d(src = 'view') {
   // open the tab now, while the click still counts as a user action, so
   // pop-up blockers let it through; it is pointed at Arena3D once the
   // server answers
-  const tab = window.open('', '_blank')
-  if (tab) {
-    try {
-      tab.document.write(
-        '<title>Opening Arena3D…</title><p style="font-family:sans-serif;padding:2em">Sending the network to Arena3D…</p>'
-      )
-    } catch (e) {}
-  }
+  const tab = openBlankTab(
+    '<title>Opening Arena3D…</title><p style="font-family:sans-serif;padding:2em">Sending the network to Arena3D…</p>'
+  )
   const btn = document.getElementById(S.button)
   btn.disabled = true
   let model
@@ -516,14 +511,16 @@ export async function openInArena3d(src = 'view') {
       throw new Error('Arena3D sent an answer that is not JSON.')
     }
     if (!answer || !answer.url) throw new Error('Arena3D did not return a link to the network.')
-    if (tab && !tab.closed) tab.location.href = answer.url
-    else window.open(answer.url, '_blank')
+    const link = webUrl(answer.url)
+    if (!link) throw new Error('Arena3D answered with a link that is not a web address.')
+    if (tab && !tab.closed) tab.location.href = link
+    else window.open(link, '_blank', 'noopener')
     setStatus(S.status, [
       { level: 'ok', text: `Opened in Arena3D: ${arena3dSummary(model.stats)}.` },
       {
         level: 'ok',
         text: 'If no new tab appeared, open the link:',
-        action: { label: 'Open Arena3D', run: () => window.open(answer.url, '_blank') },
+        action: { label: 'Open Arena3D', run: () => window.open(link, '_blank', 'noopener') },
       },
     ])
   } catch (err) {

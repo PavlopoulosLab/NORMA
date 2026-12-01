@@ -18,7 +18,7 @@ import { downloadText, fileStem, plural, setStatus } from './layouts/controls'
 import { shownNodes } from './metrics'
 import { effectiveGroupsFor, groupLabel, UNGROUPED } from './network_state'
 import { activeView } from './profiler'
-import { resolveRelayRoute } from './string/requests'
+import { openBlankTab, resolveRelayRoute, webUrl } from './string/requests'
 
 export const FLAME_MAX_LISTS = 10
 export const FLAME_MAX_IDS = 3000
@@ -73,15 +73,29 @@ export function flameLists(mode, shownOnly = false) {
       l.ids = l.ids.slice(0, FLAME_MAX_IDS)
     }
   })
-  // list names must be unique for Flame
+  // list names must be unique for Flame, and "organism" is the key that
+  // carries the taxon in the relay's body
   const seen = new Map()
   lists.forEach((l) => {
-    const base = l.name.slice(0, 60) || 'List'
+    let base = l.name.slice(0, 60) || 'List'
+    if (base.toLowerCase() === 'organism') base = `${base} (list)`
     const k = (seen.get(base) || 0) + 1
     seen.set(base, k)
     l.name = k > 1 ? `${base} (${k})` : base
   })
   return { lists, notes }
+}
+
+// The relay's body: the organism plus one key per list. The object has no
+// prototype, so a list named "__proto__" is a key like any other; flameLists
+// has already renamed a list called "organism".
+export function flameRelayBody(lists, organism) {
+  const body = Object.create(null)
+  body.organism = organism
+  lists.forEach((l) => {
+    body[l.name] = l.ids
+  })
+  return body
 }
 
 // Flame's link form: lists separated by ";", identifiers by ","
@@ -160,26 +174,19 @@ export async function openInFlame() {
   if (dlg.open) dlg.close()
   const { lists, notes } = built
   // open the tab while the click still counts as a user action
-  const tab = window.open('', '_blank')
-  if (tab) {
-    try {
-      tab.document.write(
-        '<title>Opening Flame…</title><p style="font-family:sans-serif;padding:2em">Sending the gene lists to Flame…</p>'
-      )
-    } catch {
-      /* cross-origin or blocked */
-    }
-  }
+  const tab = openBlankTab(
+    '<title>Opening Flame…</title><p style="font-family:sans-serif;padding:2em">Sending the gene lists to Flame…</p>'
+  )
   const go = (url, how) => {
     if (tab && !tab.closed) tab.location.href = url
-    else window.open(url, '_blank')
+    else window.open(url, '_blank', 'noopener')
     setStatus('flameStatus', [
       { level: 'ok', text: `Opened in Flame ${how}: ${summary(lists)}.` },
       ...notes.map((t) => ({ level: 'warn', text: t })),
       {
         level: 'ok',
         text: 'If no new tab appeared, open the link:',
-        action: { label: 'Open Flame', run: () => window.open(url, '_blank') },
+        action: { label: 'Open Flame', run: () => window.open(url, '_blank', 'noopener') },
       },
     ])
   }
@@ -190,14 +197,10 @@ export async function openInFlame() {
   try {
     const route = await resolveRelayRoute('flame')
     if (route === 'proxy') {
-      const body = { organism }
-      lists.forEach((l) => {
-        body[l.name] = l.ids
-      })
       const r = await fetch(`flame-api/legacy?upstream=${encodeURIComponent(FLAME_BASE)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify(flameRelayBody(lists, organism)),
       })
       const text = await r.text()
       let answer = null
@@ -206,7 +209,8 @@ export async function openInFlame() {
       } catch {
         /* not JSON */
       }
-      if (r.ok && answer && answer.url) return go(answer.url, 'with the list names')
+      const link = r.ok && answer ? webUrl(answer.url) : null
+      if (link) return go(link, 'with the list names')
       // no relay on this server, or Flame refused: fall back to the link
     }
     const link = flameLink(lists, organism)

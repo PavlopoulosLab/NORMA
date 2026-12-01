@@ -11,6 +11,7 @@ Each relay has a strict allowlist of upstream addresses and a body limit.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -20,7 +21,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from email.message import Message
-from typing import Protocol
+from typing import Any, Callable, Protocol
 
 USER_AGENT = "NORMA3-local-server"
 TIMEOUT = 120  # seconds to wait for an upstream
@@ -113,9 +114,58 @@ class Responder(Protocol):
     def read_body(self, length: int) -> bytes: ...
 
 
-def _forward(h: Responder, req: urllib.request.Request, who: str, relay: bool = False) -> None:
+def _origin_check(pattern: re.Pattern[str], test: str) -> Callable[[str], bool]:
+    """Accepts an address whose scheme://host[:port] the allowlist allows."""
+
+    def ok(url: str) -> bool:
+        p = urllib.parse.urlsplit(url)
+        origin = f"{p.scheme}://{p.netloc}"
+        return bool(pattern.match(origin) or (test and origin == test))
+
+    return ok
+
+
+def _db_allowed(target: str) -> bool:
+    # no '.' or '..' segments, plain or encoded: they would leave the allowed
+    # prefix. Java servers drop ';params' from a segment before resolving
+    # dots, so '..;x' counts as '..' too.
+    path = urllib.parse.unquote(urllib.parse.urlsplit(target).path)
+    if any(seg.split(";")[0] in (".", "..") for seg in re.split(r"[/\\]", path)):
+        return False
+    return any(p.match(target) for p in ALLOWED_DB) or bool(TEST_DB and target.startswith(TEST_DB))
+
+
+class _CheckedRedirect(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only to an address the relay's allowlist accepts."""
+
+    def __init__(self, allowed: Callable[[str], bool]) -> None:
+        self.allowed = allowed
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: http.client.HTTPMessage,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        if not self.allowed(newurl):
+            fp.close()
+            raise urllib.error.URLError("redirected to an address that is not allowed")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _forward(
+    h: Responder,
+    req: urllib.request.Request,
+    who: str,
+    allowed: Callable[[str], bool],
+    relay: bool = False,
+) -> None:
+    opener = urllib.request.build_opener(_CheckedRedirect(allowed))
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+        with opener.open(req, timeout=TIMEOUT) as resp:
             data = resp.read()
             status = resp.status
             ctype = resp.headers.get("Content-Type", "application/json")
@@ -183,7 +233,7 @@ def string(h: Responder, verb: str) -> None:
         },
     )
     _wait_turn()
-    _forward(h, req, "STRING")
+    _forward(h, req, "STRING", _origin_check(ALLOWED_UPSTREAM, TEST_UPSTREAM))
 
 
 def arena3d(h: Responder) -> None:
@@ -216,7 +266,7 @@ def arena3d(h: Responder) -> None:
             "Accept": "application/json",
         },
     )
-    _forward(h, req, "Arena3D")
+    _forward(h, req, "Arena3D", _origin_check(ALLOWED_ARENA, TEST_ARENA))
 
 
 def flame(h: Responder) -> None:
@@ -253,14 +303,13 @@ def flame(h: Responder) -> None:
             "Accept": "application/json",
         },
     )
-    _forward(h, req, "Flame")
+    _forward(h, req, "Flame", _origin_check(ALLOWED_FLAME, TEST_FLAME))
 
 
 def database(h: Responder, verb: str) -> None:
     query = urllib.parse.parse_qs(urllib.parse.urlsplit(h.path).query)
     target = (query.get("url") or [""])[0]
-    allowed = any(p.match(target) for p in ALLOWED_DB) or (TEST_DB and target.startswith(TEST_DB))
-    if not allowed:
+    if not _db_allowed(target):
         return h.send_json(
             400,
             {
@@ -283,4 +332,4 @@ def database(h: Responder, verb: str) -> None:
         headers["Content-Type"] = h.headers.get("Content-Type", "application/json")
     req = urllib.request.Request(target, data=body, method=verb, headers=headers)
     _wait_turn_short()
-    _forward(h, req, "The database", relay=True)
+    _forward(h, req, "The database", _db_allowed, relay=True)

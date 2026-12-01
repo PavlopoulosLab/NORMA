@@ -38,16 +38,16 @@ export function openGroupNetwork() {
     seenPairs.add(pk)
     const gs = groupsOf.get(s),
       gt = groupsOf.get(t)
+    const insideKeys = new Set()
+    const betweenKeys = new Set() // each edge counts once per distinct group pair
     gs.forEach((a) =>
       gt.forEach((b) => {
-        if (a === b) {
-          inside.set(a, inside.get(a) + 1)
-          return
-        }
-        const key = a < b ? a + '\u0000' + b : b + '\u0000' + a
-        between.set(key, (between.get(key) || 0) + 1)
+        if (a === b) insideKeys.add(a)
+        else betweenKeys.add(a < b ? a + '\u0000' + b : b + '\u0000' + a)
       })
     )
+    insideKeys.forEach((g) => inside.set(g, inside.get(g) + 1))
+    betweenKeys.forEach((key) => between.set(key, (between.get(key) || 0) + 1))
   })
   const maxSize = Math.max(...size.values())
   const data = {

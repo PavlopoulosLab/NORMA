@@ -129,6 +129,8 @@ export function separateNodes2d(opts = {}) {
     })
     .run()
   setStatus('layoutStatus', [
+    // a layout's own notes (e.g. why it fell back) stay above this one
+    ...(opts.notes || []),
     {
       level: 'ok',
       text: opts.auto
@@ -190,7 +192,7 @@ export function init() {
   document.getElementById('btnDeoverlap').addEventListener('click', () => separateNodes2d())
   // run.ts calls this after every layout when "Separate overlapping nodes
   // after each layout" is ticked
-  S.autoSeparate = () => separateNodes2d({ auto: true })
+  S.autoSeparate = (notes) => separateNodes2d({ auto: true, notes })
   // and view3d/layouts.ts calls this on each new 3D layout when "Separate
   // overlapping nodes after each layout" is ticked on the 3D page
   S.separateTarget3d = separateTarget3d

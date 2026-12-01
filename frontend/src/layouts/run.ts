@@ -48,6 +48,7 @@ export function setLayoutBusy(busy) {
 export function abortLayouts() {
   cancelFrJobs()
   cancelCoseJob()
+  stopCyLayout()
   S.layoutRunSeq++
   setLayoutBusy(false)
 }
@@ -55,15 +56,40 @@ export function abortLayouts() {
 // After a layout has finished (and is still the latest one), moves nodes
 // that overlap slightly apart, unless "Separate overlapping nodes after each
 // layout" is off.
-function afterLayout(run) {
+// notes: the layout's own status notes, kept above the separation's note
+function afterLayout(run, notes = []) {
   if (run !== S.layoutRunSeq) return
   const box = document.getElementById('autoSeparate')
-  if (box && box.checked && typeof S.autoSeparate === 'function') S.autoSeparate()
+  if (box && box.checked && typeof S.autoSeparate === 'function') S.autoSeparate(notes)
 }
 
-async function runComputedLayout(compute) {
+// The Cytoscape layout still animating, if any. It is stopped before another
+// layout starts or a view is restored, or it would keep moving the nodes.
+let cyLayout = null
+
+function trackCyLayout(layout) {
+  cyLayout = layout
+  layout.one('layoutstop', () => {
+    if (cyLayout === layout) cyLayout = null
+  })
+}
+
+function stopCyLayout() {
+  const layout = cyLayout
+  if (!layout) return
+  cyLayout = null
+  // an animated cose still runs one queued frame after stop(), which writes
+  // its positions and fits the view: leave it no nodes to move
+  layout.options.eles = cy.collection()
+  layout.options.fit = false
+  layout.stop()
+}
+
+// notes: shown in the layout status once the layout has finished
+async function runComputedLayout(compute, notes = []) {
   cancelFrJobs()
   cancelCoseJob()
+  stopCyLayout()
   const run = ++S.layoutRunSeq
   const nodeCount = cy.nodes().length
   setLayoutBusy(true)
@@ -95,24 +121,25 @@ async function runComputedLayout(compute) {
       S.layoutProgress = null
     }
   }
-  if (run === S.layoutRunSeq) setStatus('layoutStatus', [])
-  if (applied) afterLayout(run)
+  if (run === S.layoutRunSeq) setStatus('layoutStatus', notes)
+  if (applied) afterLayout(run, notes)
 }
 
 // Layout by connections: groups play no part.
-export function runLayout(name) {
+export function runLayout(name, notes = []) {
   if (name === 'fr' || name === 'kk' || name === 'stress') {
     runComputedLayout(async () => {
       const graph = collectLayoutGraph()
       if (!graph.nodeIds.length) return null
       const pos = await computeSubLayoutAsync(graph.nodeIds, graph.edges, name)
       return pos ? normalizeSpacing(pos, targetNodeSpacing()) : null
-    })
+    }, notes)
     return
   }
-  // a Cytoscape layout replaces any computed one still running
+  // a Cytoscape layout replaces any layout still running
   cancelFrJobs()
   cancelCoseJob()
+  stopCyLayout()
   const run = ++S.layoutRunSeq
   setLayoutBusy(false)
   // Animating every force-directed iteration is slow on bigger graphs;
@@ -131,6 +158,7 @@ export function runLayout(name) {
   if (animate !== 'end') {
     const layout = eles.layout(opts)
     layout.promiseOn('layoutstop').then(() => afterLayout(run))
+    trackCyLayout(layout)
     layout.run()
     return
   }
@@ -159,6 +187,7 @@ export function runLayout(name) {
           })
         : eles.layout(opts) // no worker (very old browser): as before
       layout.promiseOn('layoutstop').then(() => afterLayout(run))
+      trackCyLayout(layout)
       layout.run()
     })
     .finally(finish)
@@ -227,13 +256,13 @@ export function runGroupLayout() {
   const graph = collectLayoutGraph()
   if (!graph.nodeIds.length) return
   if (!graph.groupMembers.size) {
-    setStatus('layoutStatus', [
+    // shown once the fallback layout has finished, which clears the status
+    runLayout('fr', [
       {
         level: 'warn',
         text: 'This view has no active groups to arrange, so the nodes were arranged by their connections instead.',
       },
     ])
-    runLayout('fr')
     return
   }
   const arrangement = groupArrangement()

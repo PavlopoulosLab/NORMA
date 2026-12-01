@@ -19,8 +19,10 @@ import {
 } from '../enrichment'
 import { UNGROUPED, getUsedGroups } from '../network_state'
 import {
+  NORMA_KINDS,
   addNormaEntry,
   libSelection,
+  normaLibrary,
   plural,
   renderLibraryLists,
   setLayoutMode,
@@ -29,7 +31,7 @@ import {
 import { applyConfig, loadData } from '../hulls'
 import { applyTheme } from '../themes'
 import { cy } from '../cy'
-import { openInNewView } from '../profiler'
+import { openInNewView, views } from '../profiler'
 import { refreshLibraryView } from '../library'
 import { runLayout } from '../layouts/run'
 import { switchTab } from '../wiring'
@@ -197,7 +199,10 @@ export async function normaApiLoad(payload, origin = 'API') {
     )
     if (payload.groups) {
       const g = apiGroupsText(payload.groups)
-      const e = addNormaEntry('annotation', `${name}: groups`, g.text, '', null, {})
+      // the text is built here, so its first line is a group, never a header
+      const e = addNormaEntry('annotation', `${name}: groups`, g.text, '', null, {
+        noHeader: true,
+      })
       e.groupMeta = g.meta
       anns.push(e)
     }
@@ -209,7 +214,7 @@ export async function normaApiLoad(payload, origin = 'API') {
         g.text,
         '',
         null,
-        {}
+        { noHeader: true }
       )
       e.groupMeta = g.meta
       anns.push(e)
@@ -255,7 +260,14 @@ export async function normaApiLoad(payload, origin = 'API') {
   }
   if (settings) {
     applyConfig(settings)
-    if (settings.theme) applyTheme(settings.theme)
+    if (settings.theme) {
+      // keep the theme selector in step; an unknown name falls back to White
+      const sel = document.getElementById('themeSelect')
+      const name = String(settings.theme).toLowerCase()
+      const known = sel && [...sel.options].some((o) => o.value === name)
+      if (sel) sel.value = known ? name : 'white'
+      applyTheme(known ? name : 'white')
+    }
     if (settings.layout) {
       setLayoutMode('connections')
       document.getElementById('layoutSelect').value = settings.layout
@@ -353,6 +365,70 @@ export async function apiFromLocation() {
     ])
   }
   return null
+}
+
+// Any page that holds a reference to NORMA (its opener, a page that frames
+// it, a tab it opened) can post norma:load. A session replaces every view and
+// file, so when there is work on the page the user is asked first; an
+// approval holds for that origin until the page is reloaded. Opaque origins
+// ("null": local files, sandboxed frames) cannot be told apart, so they are
+// asked every time.
+const approvedOrigins = new Set()
+// a Cancel also holds until reload, so a page can't reopen the question in a
+// loop; and an origin waiting for an answer gets no second question
+const declinedOrigins = new Set()
+const pendingOrigins = new Set()
+let askQueue = Promise.resolve()
+
+export function pageHasWork() {
+  return (
+    cy.nodes().length > 0 ||
+    NORMA_KINDS.some((k) => normaLibrary[k].length > 0) ||
+    views.some((v) => v.data)
+  )
+}
+
+function isSessionPayload(p) {
+  return !!p && typeof p === 'object' && (isSessionObject(p) || isSessionObject(p.session))
+}
+
+// resolves true when the user lets `origin` replace the page's work
+export function askApiReplace(origin) {
+  // an approved origin needs no answer, so it never waits behind (or is
+  // turned away by) another page's open question
+  if (origin !== 'null' && approvedOrigins.has(origin)) return Promise.resolve(true)
+  if (declinedOrigins.has(origin) || pendingOrigins.has(origin)) return Promise.resolve(false)
+  pendingOrigins.add(origin)
+  const run = () =>
+    new Promise((resolve) => {
+      if (origin !== 'null' && approvedOrigins.has(origin)) return resolve(true)
+      const dlg = document.getElementById('apiLoadDialog')
+      const load = document.getElementById('btnApiLoadAccept')
+      const cancel = document.getElementById('btnApiLoadCancel')
+      document.getElementById('apiLoadOrigin').textContent =
+        origin === 'null' ? 'A page without an address (a local file or a sandboxed frame)' : origin
+      const finish = (ok) => {
+        load.onclick = cancel.onclick = dlg.oncancel = null
+        if (dlg.open) {
+          if (typeof dlg.close === 'function') dlg.close()
+          else dlg.removeAttribute('open')
+        }
+        if (ok && origin !== 'null') approvedOrigins.add(origin)
+        if (!ok) declinedOrigins.add(origin)
+        resolve(ok)
+      }
+      load.onclick = () => finish(true)
+      cancel.onclick = () => finish(false)
+      dlg.oncancel = (ev) => {
+        ev.preventDefault()
+        finish(false)
+      }
+      if (typeof dlg.showModal === 'function') dlg.showModal()
+      else dlg.setAttribute('open', '')
+    })
+  const asked = askQueue.then(run).finally(() => pendingOrigins.delete(origin))
+  askQueue = asked.catch(() => {})
+  return asked
 }
 
 export function apiAnnounceReady() {
@@ -505,8 +581,30 @@ export function init() {
     }
     if (m.type !== 'norma:load') return
     try {
+      let payload = m.payload
+      if (typeof payload === 'string' && payload.length <= API_MAX_BYTES) {
+        let parsed
+        try {
+          parsed = JSON.parse(payload)
+        } catch {
+          parsed = undefined // not JSON: normaApiLoad reports it
+        }
+        // decide on exactly what will be loaded: JSON text that holds yet
+        // another string (double-encoded) is refused here, or normaApiLoad
+        // would parse it again and load a session nobody was asked about
+        if (typeof parsed === 'string') throw new Error('The payload must be a JSON object.')
+        if (parsed !== undefined) payload = parsed
+      }
+      if (
+        isSessionPayload(payload) &&
+        pageHasWork() &&
+        !(await askApiReplace(e.origin && e.origin !== 'null' ? e.origin : 'null'))
+      ) {
+        reply({ type: 'norma:loaded', ok: false, error: 'The user declined' })
+        return
+      }
       const summary = await normaApiLoad(
-        m.payload,
+        payload,
         e.origin && e.origin !== 'null' ? e.origin : 'another page'
       )
       reply({ type: 'norma:loaded', ok: true, summary })

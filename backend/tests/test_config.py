@@ -99,3 +99,45 @@ def test_repo_config_files_load():
     for name in ("norma.config.json", "norma.config.hosted.json"):
         cfg = config.load_config(make_args(config=os.path.join(root, name)))
         assert cfg["mode"] in ("local", "hosted")
+
+
+def test_env_access_log_off_stays_a_word(monkeypatch, tmp_path):
+    # no settings file: accessLog has no string default to type the value by
+    monkeypatch.setattr(config, "ROOT", str(tmp_path))
+    monkeypatch.setenv("NORMA_ACCESS_LOG", "off")
+    monkeypatch.setenv("NORMA_TRUST_PROXY", "yes")
+    monkeypatch.setenv("NORMA_HOST", "0.0.0.0")
+    cfg = config.load_config(make_args(mode="hosted"))
+    assert cfg["server"]["accessLog"] == "off"
+    assert cfg["server"]["trustProxy"] is True
+    assert cfg["server"]["host"] == "0.0.0.0"
+    # older spellings keep working instead of stopping the server
+    for value, want in (
+        ("Anonymous", "anonymous"),
+        ("FULL", "full"),
+        ("none", "off"),
+        ("false", "off"),
+    ):
+        monkeypatch.setenv("NORMA_ACCESS_LOG", value)
+        assert config.load_config(make_args())["server"]["accessLog"] == want
+    monkeypatch.setenv("NORMA_ACCESS_LOG", "verbose")
+    with pytest.raises(SystemExit):
+        config.load_config(make_args())
+
+
+def test_settings_file_access_log_false_means_off(monkeypatch, tmp_path):
+    (tmp_path / "s.json").write_text('{"server": {"accessLog": false}}')
+    monkeypatch.delenv("NORMA_ACCESS_LOG", raising=False)
+    cfg = config.load_config(make_args(config=str(tmp_path / "s.json")))
+    assert cfg["server"]["accessLog"] == "off"
+
+
+def test_env_fractional_numbers(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "ROOT", str(tmp_path))
+    monkeypatch.setenv("NORMA_API_TTL_HOURS", "0.5")
+    monkeypatch.setenv("NORMA_API_MAX_MB", "2.5")
+    monkeypatch.setenv("NORMA_PORT", "9000")
+    cfg = config.load_config(make_args())
+    assert cfg["api"]["ttlHours"] == 0.5
+    assert cfg["api"]["maxMB"] == 2.5
+    assert cfg["server"]["port"] == 9000 and isinstance(cfg["server"]["port"], int)

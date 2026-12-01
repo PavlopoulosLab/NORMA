@@ -333,7 +333,7 @@ export function deleteLibEntries(items) {
     .map(({ kind, id }) => ({ kind, id, entry: libEntry(kind, id) }))
     .filter((x) => x.entry)
   if (!entries.length) return
-  captureActiveView()
+  captureActiveView({ leaving: false })
   const affected = new Set()
   const lostNetwork = new Set()
   entries.forEach(({ kind, id }) => {
@@ -515,7 +515,7 @@ export function refreshAfterDelete(v) {
     if (base && base !== v.name) v.name = uniqueViewName(base)
     renderViewBar()
   }
-  captureActiveView()
+  captureActiveView({ leaving: false })
 }
 
 // page wiring, run by main.ts in the original order

@@ -335,7 +335,12 @@ export async function runLayout3d(algo) {
   await new Promise((r) => setTimeout(r, 20))
   try {
     const result = await computeLayout3d(algo)
-    if (seq !== net3d.layoutSeq || !result) return
+    if (seq !== net3d.layoutSeq) return
+    // a worker job stopped by another layout or a saved session: no layout, no busy note
+    if (!result) {
+      setLayoutStatus3d([])
+      return
+    }
     net3d.spreadApplied = 0
     el3('spread3d').value = 0
     updateSpread3dReadout()
@@ -345,12 +350,15 @@ export async function runLayout3d(algo) {
       auto && auto.checked && typeof S.separateTarget3d === 'function'
         ? S.separateTarget3d(result)
         : 0
+    shiftUnplaced3d(result)
     animatePositions3d(result)
     net3d.hasLayout = true
     if (algo === 'layers' || algo === 'hierarchy' || algo === 'degree') {
       moveCamera3d({ ...VIEW_PRESETS_3D.tilted, pitch: 0.55 }, false)
     }
-    setTimeout(() => fit3d(null, true), 520)
+    setTimeout(() => {
+      if (seq === net3d.layoutSeq) fit3d(null, true)
+    }, 520)
     setLayoutStatus3d(
       moved
         ? [{ level: 'ok', text: `Moved ${moved} overlapping nodes apart after the layout.` }]
@@ -374,11 +382,39 @@ export function clearLayoutBusy3d() {
   setLayoutStatus3d([])
 }
 
+// Nodes the layout left out (hidden groups) move along with the laid-out
+// ones, so they reappear next to them rather than where the old frame put them.
+function shiftUnplaced3d(result) {
+  const ids = Object.keys(result)
+  if (!ids.length) return
+  const d = [0, 0, 0]
+  ids.forEach((id) => {
+    const a = pos3dOf(id),
+      b = result[id]
+    for (let k = 0; k < 3; k++) d[k] += (b[k] - a[k]) / ids.length
+  })
+  cy.nodes().forEach((n) => {
+    if (result[n.id()]) return
+    const p = pos3dOf(n.id())
+    net3d.pos.set(n.id(), [p[0] + d[0], p[1] + d[1], p[2] + d[2]])
+  })
+}
+
+// Stops the node animation (net3d.anim); with finish, its nodes first jump to their targets.
+export function stopPositions3d(finish = false) {
+  const anim = net3d.anim
+  net3d.anim = null
+  if (anim && finish) Object.entries(anim.target).forEach(([id, p]) => net3d.pos.set(id, p.slice()))
+}
+
 export function animatePositions3d(target) {
   const ids = Object.keys(target)
   const from = new Map(ids.map((id) => [id, pos3dOf(id).slice()]))
+  const anim = { target }
+  net3d.anim = anim
   const start = performance.now()
   const step = (now) => {
+    if (net3d.anim !== anim) return
     const t = Math.min(1, (now - start) / 500)
     const e = 1 - Math.pow(1 - t, 3)
     ids.forEach((id) => {
@@ -390,6 +426,7 @@ export function animatePositions3d(target) {
         a[2] + (b[2] - a[2]) * e,
       ])
     })
+    if (t >= 1) net3d.anim = null
     render3d()
     if (t < 1) requestAnimationFrame(step)
   }

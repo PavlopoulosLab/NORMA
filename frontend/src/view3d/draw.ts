@@ -74,7 +74,7 @@ export function drawScene3d(painter, W, H, opts) {
     300
   )
   // floor grid and axes
-  if (el3('grid3d').checked && nodes.length) drawFloor3d(painter, project, k)
+  if (el3('grid3d').checked && nodes.length) drawFloor3d(painter, project, k, cam)
 
   // group shading, from the projected positions
   if (document.getElementById('showGroupHulls').checked) {
@@ -330,7 +330,7 @@ function labelFloor3d() {
   return Math.max(3, min)
 }
 
-function drawFloor3d(painter, project, k) {
+function drawFloor3d(painter, project, k, cam) {
   // a square grid under the network, plus short x/y/z axes at the centre
   let minY = Infinity,
     maxY = -Infinity,
@@ -339,7 +339,7 @@ function drawFloor3d(painter, project, k) {
     const p = pos3dOf(nd.id)
     if (p[1] < minY) minY = p[1]
     if (p[1] > maxY) maxY = p[1]
-    R = Math.max(R, Math.hypot(p[0] - net3d.cam.tx, p[2] - net3d.cam.tz))
+    R = Math.max(R, Math.hypot(p[0] - cam.tx, p[2] - cam.tz))
   })
   const floorY = maxY + 40
   const half = Math.ceil((R + 60) / 100) * 100
@@ -347,14 +347,14 @@ function drawFloor3d(painter, project, k) {
   const color = currentTheme.muted
   for (let i = -5; i <= 5; i++) {
     const v = i * step
-    const a = project([net3d.cam.tx + v, floorY, net3d.cam.tz - half]),
-      b = project([net3d.cam.tx + v, floorY, net3d.cam.tz + half])
-    const c = project([net3d.cam.tx - half, floorY, net3d.cam.tz + v]),
-      d = project([net3d.cam.tx + half, floorY, net3d.cam.tz + v])
+    const a = project([cam.tx + v, floorY, cam.tz - half]),
+      b = project([cam.tx + v, floorY, cam.tz + half])
+    const c = project([cam.tx - half, floorY, cam.tz + v]),
+      d = project([cam.tx + half, floorY, cam.tz + v])
     if (a && b) painter.line(a.x * k, a.y * k, b.x * k, b.y * k, color, k, 0.18)
     if (c && d) painter.line(c.x * k, c.y * k, d.x * k, d.y * k, color, k, 0.18)
   }
-  const o = [net3d.cam.tx, net3d.cam.ty, net3d.cam.tz]
+  const o = [cam.tx, cam.ty, cam.tz]
   const len = step
   ;[
     [[len, 0, 0], '#e05252', 'x'],

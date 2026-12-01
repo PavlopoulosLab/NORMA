@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import urllib.parse
 
 from norma.config import ROOT
 
@@ -23,7 +24,9 @@ _BLOCKED_DIRS = {"deploy"}
 
 
 def blocked(path: str) -> bool:
-    parts = [p for p in path.split("?", 1)[0].split("/") if p]
+    # decode first, as translate_path does: /%2egit/config is /.git/config
+    path = urllib.parse.unquote(path.split("?", 1)[0].split("#", 1)[0])
+    parts = [p for p in path.split("/") if p]
     if any(p.startswith(".") for p in parts):
         return True
     if parts and parts[0].lower() in _BLOCKED_DIRS:

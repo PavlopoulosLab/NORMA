@@ -396,10 +396,9 @@ function divergingStopsFor(s) {
 function legendSvg(layout, scale, colors, x0 = 0, y0 = 0) {
   const f = (v) => (Math.round(v * 100) / 100).toString()
   const esc = (v) =>
-    String(v).replace(
-      /[&<>"]/g,
-      (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]
-    )
+    String(v)
+      .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, '')
+      .replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
   const id = 'lg' + Math.random().toString(36).slice(2, 8)
   let defs = '',
     body = ''

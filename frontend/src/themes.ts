@@ -107,7 +107,8 @@ const THEMES = {
 export let currentTheme = THEMES.dark
 
 export function applyTheme(name) {
-  const t = THEMES[name] || THEMES.dark
+  // unknown names fall back to the theme the selector shows by default
+  const t = THEMES[name] || THEMES.white
   currentTheme = t
 
   const root = document.documentElement.style

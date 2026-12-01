@@ -317,7 +317,8 @@ export function updateUndoButtons() {
 export function init() {
   renderDemoDownloads()
 
-  cy.on('layoutstart', () => {
-    S.cyLayoutsRunning++
+  cy.on('layoutstart', (e) => {
+    S.runningCyLayouts.add(e.layout || e.target)
+    S.cyLayoutsRunning = S.runningCyLayouts.size
   })
 }

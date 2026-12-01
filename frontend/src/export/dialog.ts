@@ -191,18 +191,23 @@ async function saveExportImage() {
         blob = await withDpi(await canvasToBlob(canvas, mime, 0.95), 96 * legendScale)
       }
     }
+    // browsers that can't encode WebP (Safari) hand back a PNG instead
+    const asPng = o.format === 'webp' && blob.type !== 'image/webp'
+    const ext = asPng ? 'png' : info.ext
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `${o.fileName}.${info.ext}`
+    a.download = `${o.fileName}.${ext}`
     document.body.appendChild(a)
     a.click()
     a.remove()
     setTimeout(() => URL.revokeObjectURL(url), 2000)
     setStatus('imgStatus', [
       {
-        level: 'ok',
-        text: `Saved ${o.fileName}.${info.ext} (${(blob.size / 1024 / 1024).toFixed(blob.size > 1024 * 1024 ? 1 : 2)} MB).`,
+        level: asPng ? 'warn' : 'ok',
+        text:
+          `Saved ${o.fileName}.${ext} (${(blob.size / 1024 / 1024).toFixed(blob.size > 1024 * 1024 ? 1 : 2)} MB).` +
+          (asPng ? ' This browser cannot write WebP, so the image was saved as PNG.' : ''),
       },
     ])
   } catch (err) {
@@ -537,8 +542,10 @@ export function fr3dAsync(ids, edges, opts, onProgress) {
   const worker = ids.length > 150 ? getFrWorker() : null
   if (!worker) return Promise.resolve(fr3dLayout(ids, edges, opts))
   const id = ++S.frRequestSeq
-  return new Promise((resolve) => {
-    frPending.set(id, { resolve, onProgress, local: () => fr3dLayout(ids, edges, opts) })
+  // a failed job rejects (the 3D layout shows the error); only a cancelled
+  // one resolves with null
+  return new Promise((resolve, reject) => {
+    frPending.set(id, { resolve, reject, onProgress, local: () => fr3dLayout(ids, edges, opts) })
     worker.postMessage({ id, kind: 'fr3d', ids, edges, opts })
   })
 }

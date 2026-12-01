@@ -13,7 +13,7 @@ export default defineConfig({
     // examples/norma_api_client.py (the API template) is imported ?raw from outside frontend/
     fs: { allow: ['..'] },
     proxy: Object.fromEntries(
-      ['/api', '/string-api', '/db-api', '/arena3d-api', '/norma-config.js'].map((p) => [
+      ['/api', '/string-api', '/db-api', '/arena3d-api', '/flame-api', '/norma-config.js'].map((p) => [
         p,
         backend,
       ])

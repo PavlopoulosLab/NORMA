@@ -7,6 +7,7 @@ import {
   moveCamera3d,
   rotate3d,
   screenToWorldDelta,
+  stopCamera3d,
   zoom3d,
 } from './camera'
 import { applySpread3d, runLayout3d, updateSpread3dReadout } from './layouts'
@@ -24,9 +25,10 @@ function pickNode3d(x, y) {
   return null
 }
 
-function pickEdge3d(x, y) {
+// The edge whose stroke passes closest to (x, y), within 6 px of its edge.
+export function pickEdge3d(x, y) {
   let best = null,
-    bestD = 6
+    bestGap = 6
   for (const e of net3d.projEdges) {
     let d
     if (e.cx !== undefined) {
@@ -42,8 +44,9 @@ function pickEdge3d(x, y) {
         py = qy
       }
     } else d = segDist(x, y, e.ax, e.ay, e.bx, e.by)
-    if (d < bestD + e.width / 2) {
-      bestD = d
+    const gap = d - e.width / 2
+    if (gap < bestGap) {
+      bestGap = gap
       best = e
     }
   }
@@ -129,6 +132,8 @@ export function init() {
       if (!drag.moved) {
         drag.moved = true
         startInteracting()
+        // the user takes over the camera from a fit or turn under way
+        if (drag.mode === 'pan' || drag.mode === 'rotate') stopCamera3d()
       }
       drag.x = p.x
       drag.y = p.y
@@ -218,6 +223,7 @@ export function init() {
       'wheel',
       (ev) => {
         ev.preventDefault()
+        stopCamera3d()
         startInteracting()
         zoom3d(Math.exp(-ev.deltaY * 0.0015))
         stopInteracting()

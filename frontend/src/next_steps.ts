@@ -74,21 +74,28 @@ export function offerNextSteps() {
   timer = setTimeout(hideNextSteps, 25000)
 }
 
+function saveHiddenByUser(off) {
+  try {
+    if (off) localStorage.setItem(STORAGE_KEY, 'off')
+    else localStorage.removeItem(STORAGE_KEY)
+  } catch {
+    /* storage blocked: the card simply shows again next time */
+  }
+}
+
 export function init() {
   const el = card()
   if (!el) return
+  // saved on tick, so it holds even when the card is dismissed by a canvas tap
+  el.querySelector('#nextStepsOff').addEventListener('change', (e) =>
+    saveHiddenByUser(e.target.checked)
+  )
   el.addEventListener('click', (e) => {
     const btn = e.target.closest('button')
     if (!btn) return
     const action = btn.dataset.action
     if (ACTIONS[action]) ACTIONS[action]()
-    if (el.querySelector('#nextStepsOff').checked) {
-      try {
-        localStorage.setItem(STORAGE_KEY, 'off')
-      } catch {
-        /* storage blocked: the card simply shows again next time */
-      }
-    }
+    if (el.querySelector('#nextStepsOff').checked) saveHiddenByUser(true)
     hideNextSteps()
   })
   // the card goes away when the user starts working with the view

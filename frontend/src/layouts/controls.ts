@@ -334,7 +334,9 @@ export function parseNormaNetwork(text, options = {}) {
 const ANNOTATION_HEADER_WORDS =
   /^(groups?|annotations?|terms?|pathways?|names?|modules?|clusters?)$/i
 
-function parseNormaAnnotation(text) {
+// options.noHeader: the text was built by NORMA itself (the API), so a first
+// group named like a header word is still a group
+function parseNormaAnnotation(text, options = {}) {
   const lines = normaLines(text)
   const groups = new Map()
   let spacesStripped = 0,
@@ -362,7 +364,12 @@ function parseNormaAnnotation(text) {
       firstDataLine = false
       return
     }
-    if (firstDataLine && ANNOTATION_HEADER_WORDS.test(name) && !list.includes(',')) {
+    if (
+      firstDataLine &&
+      !(options && options.noHeader) &&
+      ANNOTATION_HEADER_WORDS.test(name) &&
+      !list.includes(',')
+    ) {
       headerSkipped = true
       firstDataLine = false
       return

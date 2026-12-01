@@ -18,6 +18,9 @@ export const S = {
   dataCache: { version: -1, data: null },
   historyGestureOpen: false,
   cyLayoutsRunning: 0,
+  // the Cytoscape layouts between their layoutstart and layoutstop; a stopped
+  // animated layout can fire layoutstop twice, so this is a set, not a count
+  runningCyLayouts: new Set<unknown>(),
   frRequestSeq: 0,
   normaEntrySeq: 0,
   viewSeq: 0,

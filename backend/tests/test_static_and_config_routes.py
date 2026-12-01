@@ -36,6 +36,15 @@ def test_blocked_static_paths(norma):
     assert status == 200
 
 
+def test_blocked_static_paths_percent_encoded(norma):
+    # the file server decodes the path, so the blocklist must too
+    for p in ("/%2esecret", "/Dockerfil%65", "/%64eploy/norma.service", "/%64eploy/"):
+        assert norma.request(p)[0] == 404, p
+        assert norma.request(p, method="HEAD")[0] == 404, p
+    assert static.blocked("/%2Egit/config")
+    assert norma.request("/assets/logo%2esvg")[0] == 200
+
+
 def test_static_blocked_helper():
     assert static.blocked("/docker-compose.yaml")
     assert static.blocked("/x/y/.git/config")

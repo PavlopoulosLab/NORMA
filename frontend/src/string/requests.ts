@@ -81,6 +81,37 @@ export async function markRelayMissing(name) {
   serverRelays = Promise.resolve({ ...known, [name]: false })
 }
 
+// A link a relay answered with, if it is a plain web address (else null).
+// It is loaded into a tab this page opened, where a javascript: or data:
+// link would run with this page's origin.
+export function webUrl(u) {
+  try {
+    const url = new URL(String(u))
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null
+  } catch {
+    return null
+  }
+}
+
+// A blank tab opened during the click (so pop-up blockers let it through),
+// cut off from this page before it is pointed anywhere else.
+export function openBlankTab(message) {
+  const tab = window.open('', '_blank')
+  if (tab) {
+    try {
+      tab.opener = null
+    } catch {
+      /* blocked */
+    }
+    try {
+      tab.document.write(message)
+    } catch {
+      /* cross-origin or blocked */
+    }
+  }
+  return tab
+}
+
 export function updateStringConnectState() {
   const el = document.getElementById('stringConnectState')
   if (!el) return

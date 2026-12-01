@@ -2,7 +2,11 @@
 // ponytail: split verbatim from the former single-file script; typed one file at a time (remove @ts-nocheck as it lands)
 import { activeView, createView, renderViewBar, switchView, uniqueViewName } from './profiler'
 
+// the view the open rename box belongs to; another view may become active meanwhile
+let renameTarget = null
+
 function setRenaming(on) {
+  renameTarget = on ? activeView() : null
   document.getElementById('viewSelectRow').hidden = on
   document.getElementById('viewRenameRow').hidden = !on
   const input = document.getElementById('viewNameInput')
@@ -16,7 +20,7 @@ function setRenaming(on) {
 }
 
 function saveRename() {
-  const v = activeView()
+  const v = renameTarget
   const name = document.getElementById('viewNameInput').value.trim()
   if (v && name && name !== v.name) {
     v.name = uniqueViewName(name)

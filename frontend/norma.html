@@ -1205,6 +1205,17 @@
     </form>
   </dialog>
 
+  <dialog id="apiLoadDialog" aria-labelledby="apiLoadTitle" aria-describedby="apiLoadText">
+    <form method="dialog" class="dlg" onsubmit="return false">
+      <h2 id="apiLoadTitle">Replace your work with a session from another page?</h2>
+      <p class="dlg-sub" id="apiLoadText"><b id="apiLoadOrigin"></b> sent NORMA a whole session. Loading it closes every open view and replaces the files in Files, and this cannot be undone. Save your session first if you want to keep it. If you choose Load, this page may send more sessions until NORMA is reloaded; if you choose Cancel, its sessions are declined until then.</p>
+      <div class="dlg-actions">
+        <button type="button" id="btnApiLoadCancel">Cancel</button>
+        <button type="button" class="primary" id="btnApiLoadAccept">Load</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="exportDialog" aria-labelledby="exportTitle">
     <form method="dialog" class="dlg" onsubmit="return false">
       <h2 id="exportTitle">Export image</h2>
@@ -2025,7 +2036,7 @@ window.open(url, "_blank");</code></pre></div>
    target="_blank"&gt;Open in NORMA&lt;/a&gt;</code></pre></div>
 
       <h2 id="api-postmessage">postMessage</h2>
-      <p>A web page can open NORMA and hand it data directly, with no server and no size limit other than the browser's. NORMA sends <code>{"type": "norma:ready"}</code> to the page that opened or embedded it when it has started (and answers <code>{"type": "norma:ping"}</code> the same way). Send <code>{"type": "norma:load", "payload": …, "requestId": …}</code>; NORMA answers <code>{"type": "norma:loaded", "ok": true, "summary": …}</code> or <code>{"ok": false, "error": …}</code> with the same <code>requestId</code>. Each load opens a new view, so a page can send several networks.</p>
+      <p>A web page can open NORMA and hand it data directly, with no server and no size limit other than the browser's. NORMA sends <code>{"type": "norma:ready"}</code> to the page that opened or embedded it when it has started (and answers <code>{"type": "norma:ping"}</code> the same way). Send <code>{"type": "norma:load", "payload": …, "requestId": …}</code>; NORMA answers <code>{"type": "norma:loaded", "ok": true, "summary": …}</code> or <code>{"ok": false, "error": …}</code> with the same <code>requestId</code>. Each load opens a new view, so a page can send several networks. A whole session replaces every view and file, so when NORMA already shows a network or holds files it first asks the user, naming the sending page; if the user cancels, the answer is <code>{"ok": false, "error": "The user declined"}</code>. Once the user agrees, that page can send more sessions without being asked until NORMA is reloaded.</p>
       <h3>In a new window</h3>
       <div class="api-code-wrap"><pre class="api-code"><code>// open NORMA (any copy: a file, a web server or server.py)
 const norma = window.open("<span data-api-base>http://localhost:8000/</span>norma.html", "_blank");
@@ -2695,7 +2706,7 @@ TP53&#9;NA&#9;NA</pre>
         <ul>
           <li><b>REST</b> (needs <code>server.py</code>): <code>POST /api/external</code> with a JSON payload returns <code>{"token", "url"}</code>; opening <code>url</code> (<code>norma.html?session=TOKEN</code>) shows the data. Payloads are kept in the server's memory for 24 hours (<code>NORMA_API_TTL_HOURS</code>). <code>GET /api/health</code> tells whether a server offers the API.</li>
           <li><b>Links</b> (no server needed): <code>norma.html?data=URL</code> loads a payload file, <code>?network=URL&amp;annotation=URL&amp;expression=URL</code> loads NORMA files (the other site must allow cross-site downloads), and <code>#json=…</code> carries a small payload inside the link.</li>
-          <li><b>postMessage</b> (no server needed): a page that opens NORMA in a window or iframe receives <code>norma:ready</code>, sends <code>{"type": "norma:load", "payload": …}</code> and gets <code>norma:loaded</code> back with a summary or an error.</li>
+          <li><b>postMessage</b> (no server needed): a page that opens NORMA in a window or iframe receives <code>norma:ready</code>, sends <code>{"type": "norma:load", "payload": …}</code> and gets <code>norma:loaded</code> back with a summary or an error. A whole session would replace your views and files, so if NORMA is not empty it asks you first, naming the sending page; your answer holds for that page until NORMA is reloaded.</li>
         </ul>
         <p>The <b>payload</b> is a JSON object: <code>name</code>; the network as <code>edges</code> (<code>source</code>, <code>target</code>, optional <code>type</code>, <code>weight</code>, <code>directed</code>), as NORMA <code>files</code> or as a complete <code>network</code> view; optional <code>nodes</code> with attributes, <code>groups</code> (and more groupings in <code>annotations</code>), <code>expression</code> (colors or numbers per node), <code>settings</code> (display settings, <code>theme</code>, <code>layout</code>) and <code>tab</code>. A whole session file is accepted too. Each call opens a new view; the network, groupings and values also appear in <b>Files</b>. If a link's data cannot be read, NORMA opens the API tab and says why.</p>
 

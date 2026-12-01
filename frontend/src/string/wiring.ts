@@ -262,6 +262,8 @@ export function init() {
     document.getElementById('stringQuery').addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
         ev.preventDefault()
+        // the Fetch button is disabled while an import runs; the shortcut must be too
+        if (stringState.busy) return
         runStringImport()
       }
     })

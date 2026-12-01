@@ -83,14 +83,19 @@ def _merge(base: Config, extra: Config | None) -> Config:
     return base
 
 
-_BOOL_WORDS = ("true", "false", "1", "0", "yes", "no", "on", "off")
+# settings whose default is None but whose value is a yes/no switch
+_BOOL_KEYS = {("server", "trustProxy"), ("server", "openBrowser")}
 
 
 def _typed(template: Any, value: str) -> Any:
-    if isinstance(template, bool) or template is None and value.lower() in _BOOL_WORDS:
+    if isinstance(template, bool):
         return value.lower() in ("1", "true", "yes", "on")
-    if isinstance(template, int) and not isinstance(template, bool):
-        return int(value)
+    if isinstance(template, int):
+        # a fractional value (NORMA_API_TTL_HOURS=0.5) stays a number
+        try:
+            return int(value)
+        except ValueError:
+            return float(value)
     if isinstance(template, float):
         return float(value)
     return value
@@ -104,7 +109,10 @@ def _set(cfg: Config, path: tuple[str, ...], value: str) -> None:
     node = cfg
     for k in path[:-1]:
         node = node[k]
-    node[path[-1]] = _typed(node.get(path[-1]), value)
+    template = node.get(path[-1])
+    if template is None and path in _BOOL_KEYS:
+        template = False
+    node[path[-1]] = _typed(template, value)
 
 
 def load_config(args: argparse.Namespace) -> Config:
@@ -154,6 +162,15 @@ def load_config(args: argparse.Namespace) -> Config:
         srv["trustProxy"] = hosted
     if srv["accessLog"] is None:
         srv["accessLog"] = "anonymous" if hosted else "off"
+    # accept what older settings files and environments used: booleans,
+    # any letter case, and the usual words for "no"
+    log = srv["accessLog"]
+    if isinstance(log, bool):
+        log = "anonymous" if log else "off"
+    log = str(log).strip().lower()
+    srv["accessLog"] = "off" if log in ("no", "false", "0", "none") else log
+    if srv["accessLog"] not in ("full", "anonymous", "off"):
+        sys.exit('"server.accessLog" must be "full", "anonymous" or "off".')
     if srv["openBrowser"] is None:
         srv["openBrowser"] = not hosted
     if srv["publicUrl"] and not srv["publicUrl"].endswith("/"):

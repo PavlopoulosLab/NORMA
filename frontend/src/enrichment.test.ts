@@ -3,15 +3,29 @@ import { cy } from './cy'
 import { S } from './state'
 import { EDGE_TYPES } from './palette'
 import { NORMA_CFG } from './config'
+import { normaLibrary } from './layouts/controls'
+import * as layoutInput from './layouts/input'
 import {
+  dbCancel,
   filterGoModels,
+  goState,
   goAnnotateView,
   goLoadModels,
+  groupAnalysisState,
   init,
   loadSession,
   omnipathFetch,
+  reactomeFetch,
+  refreshEnrichmentChoices,
   shortestPathPlan,
+  xmlEsc,
 } from './enrichment'
+
+// the layout the runtime table times can be made to fail; it runs as usual otherwise
+vi.mock('./layouts/input', async (importOriginal) => {
+  const mod = await importOriginal<typeof import('./layouts/input')>()
+  return { ...mod, strategyVirtualNodes: vi.fn(mod.strategyVirtualNodes) }
+})
 
 const el = <T extends HTMLElement = HTMLInputElement>(id: string) =>
   document.getElementById(id) as unknown as T
@@ -274,4 +288,138 @@ test('a relay the ping announced but that answers without NORMA is bypassed', as
   } finally {
     NORMA_CFG.features.relays.databases = false
   }
+})
+
+test("enrichment leaves out each group's own term when the view shows the term annotation", () => {
+  // the view's groups X and Y come from annotation "ann-own" (X labelled "Group X")
+  const groups = { X: ['a', 'b', 'c', 'd', 'e'], Y: ['f', 'g', 'h', 'i', 'j'] }
+  const lib = normaLibrary as unknown as Record<string, unknown[]>
+  lib.annotation.push({
+    id: 'ann-own',
+    name: 'own.tsv',
+    parsed: { groups: Object.entries(groups).map(([name, members]) => ({ name, members })) },
+  })
+  S.groupAttrs.X = { label: 'Group X' }
+  ;(S as { currentLibView: unknown }).currentLibView = { nets: 'n', annotation: 'ann-own' }
+  cy.add(
+    Object.entries(groups).flatMap(([g, ids]) => ids.map((id) => ({ data: { id, groups: [g] } })))
+  )
+  try {
+    el<HTMLSelectElement>('gaSets').value = 'groups'
+    el<HTMLSelectElement>('gaBackground').value = 'view'
+    refreshEnrichmentChoices()
+    const run = (setsFrom: string, terms: string) => {
+      el<HTMLSelectElement>('gaSetsFrom').value = setsFrom
+      el<HTMLSelectElement>('gaTerms').value = terms
+      expect(el<HTMLSelectElement>('gaSetsFrom').value).toBe(setsFrom)
+      expect(el<HTMLSelectElement>('gaTerms').value).toBe(terms)
+      el('btnGaEnrich').click()
+      return (groupAnalysisState.enrichment as unknown as { rows: unknown[] }).rows
+    }
+    expect(run('view', 'ann-own')).toEqual([])
+    expect(run('ann-own', 'view')).toEqual([])
+  } finally {
+    lib.annotation.splice(
+      lib.annotation.findIndex((e) => (e as { id: string }).id === 'ann-own'),
+      1
+    )
+    delete S.groupAttrs.X
+    S.currentLibView = null
+    groupAnalysisState.enrichment = null
+  }
+})
+
+test('a failing step of the runtime table ends the run and keeps the timed rows', async () => {
+  const layout = vi.mocked(layoutInput.strategyVirtualNodes)
+  // a warm-up and a timed run for 100 nodes, then the warm-up for 500 nodes fails
+  let calls = 0
+  layout.mockImplementation(async (...args) => {
+    if (++calls === 3) throw new Error('A layout is already running')
+    return (
+      await vi.importActual<typeof import('./layouts/input')>('./layouts/input')
+    ).strategyVirtualNodes(...args)
+  })
+  try {
+    el<HTMLInputElement>('runtimeGrid').checked = false
+    el<HTMLSelectElement>('runtimeMax').value = '1000'
+    el('btnRuntime').click()
+    await vi.waitFor(() => expect(el('btnRuntime').textContent).toBe('Time the main steps'), {
+      timeout: 15000,
+    })
+    const status = el('runtimeStatus')
+    expect(status.querySelector('.busy')).toBeNull()
+    expect(status.textContent).toMatch(/A layout is already running/)
+    expect(el<HTMLButtonElement>('btnRuntimeTsv').disabled).toBe(false)
+  } finally {
+    layout.mockReset()
+  }
+}, 20000)
+
+test('cancelling an import aborts every request it has running', async () => {
+  const signals: AbortSignal[] = []
+  const pathways = [1, 2, 3, 4].map((i) => ({ dbId: i, stId: `P${i}`, schemaClass: 'Pathway' }))
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: unknown, init?: RequestInit) => {
+      const url = sentUrl(input)
+      if (url.includes('/data/query/')) return json({ hasEvent: [1, 2, 3, 4] })
+      if (url.includes('/R-TOP/containedEvents'))
+        return json([...pathways, { dbId: 9, stId: 'R9', schemaClass: 'Reaction' }])
+      // sub-pathways: answer only when aborted
+      const signal = init!.signal!
+      signals.push(signal)
+      return new Promise<Response>((_, reject) =>
+        signal.addEventListener('abort', () =>
+          reject(new DOMException('The operation was aborted.', 'AbortError'))
+        )
+      )
+    })
+  )
+  const pick = el<HTMLSelectElement>('reactomePathway')
+  pick.add(new Option('Top pathway', 'R-TOP'))
+  pick.value = 'R-TOP'
+  const running = reactomeFetch()
+  await vi.waitFor(() => expect(signals).toHaveLength(4))
+  dbCancel('reactome')
+  await running
+  expect(signals.every((s) => s.aborted)).toBe(true)
+  expect(el('reactomeStatus').textContent).toMatch(/Cancelled/)
+  pick.innerHTML = ''
+})
+
+test('GraphML and GEXF text drops characters XML forbids, so the file still parses', () => {
+  const id = 'TP53\u000Bx\u0001\uFFFE&<"'
+  const xml = `<graph><node id="${xmlEsc(id)}">${xmlEsc(id)}</node></graph>`
+  const doc = new DOMParser().parseFromString(xml, 'application/xml')
+  expect(doc.getElementsByTagName('parsererror')).toHaveLength(0)
+  expect(doc.querySelector('node')!.getAttribute('id')).toBe('TP53x&<"')
+})
+
+test('a Cancel that lands while answers are still downloading is not counted as a failure', async () => {
+  const ids = Array.from({ length: 8 }, (_, i) => `c${i}`)
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: unknown, init?: RequestInit) => {
+      const url = sentUrl(input)
+      if (url.includes('/models')) return json(ids.map((id) => ({ gocam: `http://x/${id}` })))
+      // headers arrive, the body never finishes until the request is aborted
+      const signal = init!.signal!
+      const body = new ReadableStream({
+        start(c) {
+          signal.addEventListener('abort', () =>
+            c.error(new DOMException('The operation was aborted.', 'AbortError'))
+          )
+        },
+      })
+      return new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } })
+    })
+  )
+  el('goModelFilter').value = ''
+  const loading = goLoadModels()
+  await vi.waitFor(() => expect(el('goStatus').textContent).toMatch(/Reading model titles/))
+  await new Promise((r) => setTimeout(r, 50))
+  dbCancel('go')
+  await loading
+  const models = goState.models as { titleFails?: number; titleTried?: boolean }[]
+  expect(models.every((m) => !m.titleFails && !m.titleTried)).toBe(true)
 })

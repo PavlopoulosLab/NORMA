@@ -111,9 +111,13 @@ export function init() {
 
   document.getElementById('btnEmpty2Example').addEventListener('click', openWelcomeExample)
 
-  document.getElementById('btnEmpty2Db').addEventListener('click', () => switchSideTab('db'))
+  document.getElementById('btnEmpty2Db').addEventListener('click', () => {
+    expandSidePanel()
+    switchSideTab('db')
+  })
 
   document.getElementById('btnEmpty2Upload').addEventListener('click', () => {
+    expandSidePanel()
     switchSideTab('data')
     document.getElementById('btnNormaAdd').click()
   })

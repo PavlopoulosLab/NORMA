@@ -2,9 +2,9 @@
 // ponytail: split verbatim from the former single-file script; typed one file at a time (remove @ts-nocheck as it lands)
 import { cy } from '../cy'
 import { el3, net3d, requestRender3d } from './state'
-import { fit3d, wrapAngle } from './camera'
+import { fit3d, stopCamera3d, wrapAngle } from './camera'
 import { render3d } from './draw'
-import { clearLayoutBusy3d, runLayout3d, updateSpread3dReadout } from './layouts'
+import { clearLayoutBusy3d, runLayout3d, stopPositions3d, updateSpread3dReadout } from './layouts'
 import { updateZoomReadout } from '../profiler'
 
 /* ---------- entering and leaving the 3D tab ---------- */
@@ -42,7 +42,14 @@ export function setMode3d(on) {
 }
 
 // per-view state
-export function capture3d() {
+export function capture3d({ leaving = true } = {}) {
+  // leaving the view: an animation still under way is saved as finished, then
+  // never touches the next view; staying (Save session): it just carries on
+  if (leaving) {
+    stopPositions3d(true)
+    stopCamera3d(true)
+    requestRender3d()
+  }
   const pos = {}
   net3d.pos.forEach((p, id) => {
     pos[id] = p
@@ -51,6 +58,8 @@ export function capture3d() {
 }
 
 export function restore3d(state) {
+  stopPositions3d()
+  stopCamera3d()
   net3d.pos = new Map(state && state.pos ? Object.entries(state.pos) : [])
   net3d.cam =
     state && state.cam
@@ -79,6 +88,8 @@ export function restore3d(state) {
 
 // new data in the current view: 3D positions start over
 export function reset3dForNewData() {
+  stopPositions3d()
+  stopCamera3d()
   net3d.pos = new Map()
   net3d.hasLayout = false
   net3d.cacheDirty = true

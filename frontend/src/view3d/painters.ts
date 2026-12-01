@@ -141,10 +141,9 @@ export function svgPainter(W, H) {
   const out = []
   const f = (v) => (Math.round(v * 100) / 100).toString()
   const esc = (v) =>
-    String(v).replace(
-      /[&<>"]/g,
-      (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]
-    )
+    String(v)
+      .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, '')
+      .replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
   const op = (a) => (a < 1 ? ` opacity="${f(a)}"` : '')
   let blurId = 0
   const defs = [

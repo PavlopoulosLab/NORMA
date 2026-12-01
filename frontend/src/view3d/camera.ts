@@ -117,6 +117,21 @@ export function fit3d(eles, animate = true) {
   moveCamera3d({ tx: cam.tx, ty: cam.ty, tz: cam.tz, dist: cam.dist }, animate)
 }
 
+// The camera animation under way, so that a newer one, the user taking over
+// the camera or a view switch can stop it.
+let camAnim = null
+
+// Stops the camera animation; with finish, the camera first jumps to where it was going.
+export function stopCamera3d(finish = false) {
+  const anim = camAnim
+  camAnim = null
+  if (anim && finish) {
+    Object.assign(net3d.cam, anim.to)
+    net3d.cam.yaw = wrapAngle(net3d.cam.yaw)
+    net3d.cam.pitch = wrapAngle(net3d.cam.pitch)
+  }
+}
+
 export function moveCamera3d(target, animate = true) {
   const from = { ...net3d.cam }
   const to = { ...from, ...target }
@@ -130,14 +145,20 @@ export function moveCamera3d(target, animate = true) {
     if (target[k] === undefined) return
     to[k] = from[k] + wrapAngle(to[k] - from[k])
   })
+  // only what the move changes, so turning the view meanwhile is kept
+  const keys = Object.keys(target)
+  const anim = { to: Object.fromEntries(keys.map((key) => [key, to[key]])) }
+  camAnim = anim
   const start = performance.now()
   const step = (now) => {
+    if (camAnim !== anim) return
     const t = Math.min(1, (now - start) / 450)
     const e = 1 - Math.pow(1 - t, 3)
-    Object.keys(to).forEach((key) => {
+    keys.forEach((key) => {
       net3d.cam[key] = from[key] + (to[key] - from[key]) * e
     })
     if (t >= 1) {
+      camAnim = null
       net3d.cam.yaw = wrapAngle(net3d.cam.yaw)
       net3d.cam.pitch = wrapAngle(net3d.cam.pitch)
     }

@@ -3035,6 +3035,7 @@ button.danger:hover {
 }
 #exportDialog,
 #flameDialog,
+#apiLoadDialog,
 #deleteDialog {
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -3046,6 +3047,7 @@ button.danger:hover {
 }
 #exportDialog::backdrop,
 #flameDialog::backdrop,
+#apiLoadDialog::backdrop,
 #deleteDialog::backdrop {
   background: rgba(15, 20, 32, 0.45);
 }
