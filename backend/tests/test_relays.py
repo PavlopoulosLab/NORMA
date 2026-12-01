@@ -113,9 +113,7 @@ def test_arena_allowed_regex():
 
 def test_flame_relay(norma, upstream):
     lists = {"Ribosome": ["RPL3", "RPS6"], "organism": 9606}
-    status, _, obj = norma.json(
-        "/flame-api/legacy?upstream=" + upstream, method="POST", body=lists
-    )
+    status, _, obj = norma.json("/flame-api/legacy?upstream=" + upstream, method="POST", body=lists)
     assert status == 200 and obj["method"] == "POST" and obj["path"] == "/api/v1/legacy"
     assert obj["content_type"] == "application/json" and '"Ribosome"' in obj["body"]
 

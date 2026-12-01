@@ -232,6 +232,29 @@ class NormaHandler(http.server.SimpleHTTPRequestHandler):
 class ThreadingServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    # seconds a client has to finish the TLS handshake
+    tls_handshake_timeout = 10.0
+
+    def finish_request(self, request: Any, client_address: Any) -> None:
+        # With TLS the handshake runs here, in the connection's own thread and
+        # with a time limit, not in accept() on the serving thread, where one
+        # silent client would block every other connection.
+        if isinstance(request, ssl.SSLSocket):
+            try:
+                request.settimeout(self.tls_handshake_timeout)
+                request.do_handshake()
+                request.settimeout(None)
+            except (OSError, ValueError):  # ssl.SSLError and timeouts are OSErrors
+                return
+        super().finish_request(request, client_address)
+
+
+def enable_tls(httpd: ThreadingServer, cert: str, key: str) -> None:
+    """Serves HTTPS on httpd; handshakes are deferred to the worker threads."""
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.load_cert_chain(cert, key)
+    httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True, do_handshake_on_connect=False)
 
 
 class RedirectHandler(http.server.BaseHTTPRequestHandler):

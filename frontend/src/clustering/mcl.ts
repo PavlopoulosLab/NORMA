@@ -22,8 +22,19 @@ function markovClustering(g, opts = {}) {
     for (let k = 0; k < a.length; k++) m.set(a[k], w)
     cols[j] = m
   }
+  // prune relative to the column's own mass: after inflation a column spread
+  // over many rows has tiny absolute values, and an absolute cut-off would wipe
+  // it out (the strongest entry is always kept)
   const prune = (m) => {
-    let entries = [...m].filter(([, v]) => v > eps)
+    let total = 0
+    let top = null
+    m.forEach((v, i) => {
+      total += v
+      if (!top || v > top[1]) top = [i, v]
+    })
+    if (!(total > 0)) return new Map(top ? [[top[0], 1]] : [])
+    let entries = [...m].filter(([, v]) => v / total > eps)
+    if (!entries.length) entries = [top]
     if (entries.length > keep) {
       entries.sort((x, y) => y[1] - x[1])
       entries = entries.slice(0, keep)
@@ -56,8 +67,13 @@ function markovClustering(g, opts = {}) {
     cols = next
     if (delta < 1e-6) break
   }
-  // each node joins its attractor (strongest row in its column); attractors
-  // that point at each other form one cluster
+  // standard MCL interpretation: attractors are the nodes that keep mass on
+  // themselves; attractors that hold mass of one another form one attractor
+  // system (in a clique they tie exactly, so a single strongest row would
+  // split it); every other node joins its strongest attractor
+  const thr = 1e-6
+  const isAttr = new Uint8Array(n)
+  for (let i = 0; i < n; i++) if ((cols[i].get(i) || 0) > thr) isAttr[i] = 1
   const parent = Int32Array.from({ length: n }, (_, i) => i)
   const find = (x) => {
     while (parent[x] !== x) {
@@ -72,12 +88,24 @@ function markovClustering(g, opts = {}) {
     if (ra !== rb) parent[ra] = rb
   }
   for (let j = 0; j < n; j++) {
+    if (isAttr[j]) {
+      cols[j].forEach((v, i) => {
+        if (i !== j && isAttr[i] && v > thr) union(j, i)
+      })
+      continue
+    }
+    // strongest attractor in the column (any row if the column has none);
+    // ties go to the lowest index so the result does not depend on Map order
     let best = j,
-      bestV = -1
+      bestV = -1,
+      bestAttr = false
     cols[j].forEach((v, i) => {
-      if (v > bestV + 1e-12) {
+      const a = !!isAttr[i]
+      if (bestAttr && !a) return
+      if ((a && !bestAttr) || v > bestV + 1e-12 || (Math.abs(v - bestV) <= 1e-12 && i < best)) {
         bestV = v
         best = i
+        bestAttr = a
       }
     })
     union(j, best)

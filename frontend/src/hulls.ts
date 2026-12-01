@@ -567,9 +567,27 @@ function capNetworkData(data) {
 // Extra legend sections that come with generated views (e.g. the comparison).
 export let legendExtra = null
 
+// legendExtra can arrive from links, session files and postMessage, and its
+// colors end up in the legend's SVG markup: keep only known item kinds, plain
+// text labels and colors that pass the strict color syntax.
+export function cleanLegendExtra(sections) {
+  return sections
+    .filter((sec) => sec && typeof sec === 'object' && Array.isArray(sec.items))
+    .map((sec) => ({
+      title: String(sec.title ?? ''),
+      items: sec.items
+        .filter((it) => it && typeof it === 'object')
+        .map((it) => ({
+          kind: ['glyph', 'line', 'note'].includes(it.kind) ? it.kind : 'glyph',
+          label: String(it.label ?? ''),
+          color: sanitizeColor(it.color) || '#888888',
+        })),
+    }))
+}
+
 export function loadData(data, opts = {}) {
   data = capNetworkData(data)
-  legendExtra = Array.isArray(data.legendExtra) ? data.legendExtra : null
+  legendExtra = Array.isArray(data.legendExtra) ? cleanLegendExtra(data.legendExtra) : null
   bumpDataVersion()
   S.currentLibView = null
   S.nodeColorMap = {}

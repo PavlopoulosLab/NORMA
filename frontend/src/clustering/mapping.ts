@@ -409,12 +409,12 @@ function legendSvg(layout, scale, colors, x0 = 0, y0 = 0) {
       body += `<text x="${f(op.x)}" y="${f(op.y)}" font-size="${op.size}" fill="${op.muted ? colors.muted : colors.text}"${op.bold ? ' font-weight="700"' : ''}${op.anchor ? ` text-anchor="${op.anchor}"` : ''}>${op.full && op.full !== op.str ? `<title>${esc(op.full)}</title>` : ''}${esc(op.str)}</text>`
     } else if (op.t === 'grad') {
       const gid = `${id}g${gi++}`
-      defs += `<linearGradient id="${gid}" x1="0" x2="1" y1="0" y2="0">${op.stops.map(([o, c]) => `<stop offset="${f(o)}" stop-color="${c}"/>`).join('')}</linearGradient>`
+      defs += `<linearGradient id="${gid}" x1="0" x2="1" y1="0" y2="0">${op.stops.map(([o, c]) => `<stop offset="${f(o)}" stop-color="${esc(c)}"/>`).join('')}</linearGradient>`
       body += `<rect x="${f(op.x)}" y="${f(op.y)}" width="${f(op.w)}" height="${f(op.h)}" fill="url(#${gid})"/>`
     } else if (op.t === 'rect') {
       body += `<rect x="${f(op.x)}" y="${f(op.y)}" width="${f(op.w)}" height="${f(op.h)}" fill="none" stroke="${colors.line}"/>`
     } else if (op.t === 'line') {
-      body += `<line x1="${f(op.x1)}" y1="${f(op.y1)}" x2="${f(op.x2)}" y2="${f(op.y2)}" stroke="${op.color || colors.muted}" stroke-width="${op.width || 1}" stroke-linecap="round"/>`
+      body += `<line x1="${f(op.x1)}" y1="${f(op.y1)}" x2="${f(op.x2)}" y2="${f(op.y2)}" stroke="${esc(op.color || colors.muted)}" stroke-width="${f(Number(op.width) || 1)}" stroke-linecap="round"/>`
     } else if (op.t === 'glyph') {
       body += glyphSvg(op.shape, op.x, op.y, op.r, op.fill, colors.text)
     }
@@ -422,8 +422,13 @@ function legendSvg(layout, scale, colors, x0 = 0, y0 = 0) {
   return `<g transform="translate(${f(x0)} ${f(y0)}) scale(${f(scale)})" font-family="Inter, Helvetica, Arial, sans-serif">${defs ? `<defs>${defs}</defs>` : ''}${body}</g>`
 }
 
-function glyphSvg(shape, x, y, r, fill, stroke) {
+function glyphSvg(shape, x, y, r, fillIn, strokeIn) {
   const f = (v) => (Math.round(v * 100) / 100).toString()
+  // colors go into attribute values: escape them as well as sanitizing them upstream
+  const attr = (v) =>
+    String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+  const fill = attr(fillIn),
+    stroke = attr(strokeIn)
   const def = shape !== 'ellipse' && cy.renderer().nodeShapes[shape]
   if (def && def.points) {
     const pts = []

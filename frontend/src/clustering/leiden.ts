@@ -185,7 +185,9 @@ export function leidenCommunities(g, opts = {}) {
     nbr = agg
     part = nextPart
     N = nextN
-    if (nextN === cmap.size) break // aggregation changes nothing more
+    // no early stop when every community refined to one piece: local moving on
+    // the aggregate graph can still merge communities (as in the published
+    // algorithm); the loop ends when local moving changes nothing (above)
   }
   const raw = new Int32Array(n)
   for (let i = 0; i < n; i++) raw[i] = part[nodeOf[i]]

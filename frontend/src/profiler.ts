@@ -1992,6 +1992,41 @@ export function selectionFromKey(key) {
   }
 }
 
+// The status notes of a view are saved as plain {level, text} items, never as
+// markup: saved views travel in session files, links and postMessage payloads.
+const STATUS_LEVELS = ['ok', 'warn', 'error']
+export function statusNotes(root) {
+  if (!root) return []
+  return [...root.children]
+    .filter((n) => n.classList && n.classList.contains('note') && !n.classList.contains('busy'))
+    .map((n) => ({
+      level: STATUS_LEVELS.find((l) => n.classList.contains(l)) || 'ok',
+      // the note's own text, without the labels of its action buttons
+      text: [...n.childNodes]
+        .filter((c) => !(c.nodeType === 1 && c.tagName === 'BUTTON'))
+        .map((c) => c.textContent)
+        .join('')
+        .trim(),
+    }))
+    .filter((x) => x.text)
+}
+
+export function restoredStatus(saved) {
+  if (Array.isArray(saved))
+    return saved
+      .filter((x) => x && typeof x === 'object')
+      .map((x) => ({
+        level: STATUS_LEVELS.includes(x.level) ? x.level : 'ok',
+        text: String(x.text ?? '').trim(),
+      }))
+      .filter((x) => x.text)
+  // sessions saved before 3.0.x kept the markup: parse it inertly (DOMParser
+  // documents run no scripts and load no images) and keep only the text
+  if (typeof saved === 'string' && saved)
+    return statusNotes(new DOMParser().parseFromString(saved, 'text/html').body)
+  return []
+}
+
 export function activeView() {
   return views.find((v) => v.id === S.activeViewId) || null
 }
@@ -2029,7 +2064,7 @@ export function captureActiveView() {
     libView: S.currentLibView ? { ...S.currentLibView } : null,
     spread: parseFloat(document.getElementById('spreadSlider').value) || 0,
     groupFilter: document.getElementById('groupFilter').value,
-    status: document.getElementById('normaStatus').innerHTML,
+    status: statusNotes(document.getElementById('normaStatus')),
     view3d: capture3d(),
   }
 }
@@ -2133,7 +2168,7 @@ export function restoreView(v, { reuseData = false } = {}) {
   libSelection.colors = libEntry('colors', sel.colors) ? sel.colors : ''
   S.currentLibView = st.libView || null
   renderLibraryLists()
-  if (!reuseData) document.getElementById('normaStatus').innerHTML = st.status || ''
+  if (!reuseData) setStatus('normaStatus', restoredStatus(st.status))
   updateStats()
   invalidateViewBox()
   drawGroupHulls()

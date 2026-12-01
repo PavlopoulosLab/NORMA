@@ -5,11 +5,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import ssl
 import threading
 
 from norma import APP_VERSION, api, config, static
-from norma.handler import NormaHandler, RedirectHandler, ThreadingServer
+from norma.handler import NormaHandler, RedirectHandler, ThreadingServer, enable_tls
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -79,10 +78,7 @@ def main(argv: list[str] | None = None) -> None:
     tls = bool(srv["tlsCert"] and srv["tlsKey"])
     with ThreadingServer((srv["host"], int(srv["port"])), NormaHandler) as httpd:
         if tls:
-            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-            ctx.load_cert_chain(srv["tlsCert"], srv["tlsKey"])
-            httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
+            enable_tls(httpd, srv["tlsCert"], srv["tlsKey"])
         scheme = "https" if tls else "http"
         shown = "localhost" if srv["host"] in ("127.0.0.1", "0.0.0.0", "::") else srv["host"]
         port = int(srv["port"])
