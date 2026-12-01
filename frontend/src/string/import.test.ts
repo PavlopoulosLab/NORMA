@@ -64,6 +64,9 @@ vi.mock('./requests', async (importOriginal) => {
 
 const { runStringImport } = await import('./import')
 const { openInNewView } = await import('../profiler')
+const { normaLibrary: untypedLibrary } = await import('../layouts/controls')
+// controls.ts is untyped (@ts-nocheck): the entry fields these tests read
+const normaLibrary = untypedLibrary as unknown as Record<string, { name: string }[]>
 
 beforeEach(() => {
   vi.mocked(openInNewView).mockClear()
@@ -80,9 +83,15 @@ test.each(['version', 'descriptions', 'functional_annotation'])(
   'Cancel during the %s call stops the import without opening a view',
   async (method) => {
     calls.cancelAt = method
+    const before = Object.values(normaLibrary)
+      .flatMap((list) => list.map((e) => e.name))
+      .filter((n) => n.startsWith('STRING '))
     await runStringImport()
     expect(openInNewView).not.toHaveBeenCalled()
     expect(calls.methods.at(-1)).toBe(method)
     expect(document.getElementById('stringStatus')!.textContent).toContain('Cancelled.')
+    // nothing half-imported is left in the Files lists
+    const ids = Object.values(normaLibrary).flatMap((list) => list.map((e) => e.name))
+    expect(ids.filter((n) => n.startsWith('STRING '))).toEqual(before)
   }
 )

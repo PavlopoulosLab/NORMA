@@ -2,6 +2,7 @@ import { afterEach, beforeAll, expect, test, vi } from 'vitest'
 import { cy } from './cy'
 import { S } from './state'
 import { EDGE_TYPES } from './palette'
+import { NORMA_CFG } from './config'
 import {
   filterGoModels,
   goAnnotateView,
@@ -23,8 +24,9 @@ const json = (body: unknown) =>
 
 beforeAll(() => {
   init()
-  // database requests go straight to the services (no relay check)
-  el<HTMLSelectElement>('stringConnect').value = 'direct'
+  // database requests go straight to the services: no relay ping, so no test
+  // depends on what an earlier test's fetch stub answered
+  NORMA_CFG.features.relays.databases = false
 })
 
 afterEach(() => {
@@ -208,14 +210,17 @@ test('GO-CAM model filter survives the title lookup and names newly shown models
   expect(titled.filter((id) => id === 'm005')).toHaveLength(1)
 })
 
-test('the background GO-CAM title lookup keeps the status and the chosen model', async () => {
+test('the background GO-CAM title lookup keeps the status, the chosen model and the buttons', async () => {
   const ids = Array.from({ length: 100 }, (_, i) => `g${String(i).padStart(3, '0')}`)
+  let release: () => void = () => {}
+  let gate: Promise<void> = Promise.resolve()
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: unknown) => {
       const url = sentUrl(input)
       if (url.includes('/models')) return json(ids.map((id) => ({ gocam: `http://x/${id}` })))
       const id = url.split('/').pop()!
+      await gate
       return json({ id, title: `Title ${id}` })
     })
   )
@@ -223,14 +228,50 @@ test('the background GO-CAM title lookup keeps the status and the chosen model',
   await goLoadModels()
   // a later result in the status (e.g. from Add GO groupings) and a chosen model
   el('goStatus').innerHTML = '<div class="note ok">Added 12 GO groupings.</div>'
+  gate = new Promise<void>((r) => (release = r))
   el('goModelFilter').value = 'g09'
   filterGoModels()
   const sel = el<HTMLSelectElement>('goModel')
   sel.value = 'g095'
+  // while the titles load, the GO buttons stay usable and the status stays
+  await new Promise((r) => setTimeout(r, 700))
+  const goButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-db-run="go"]')]
+  expect(goButtons.length).toBeGreaterThan(0)
+  expect(goButtons.every((b) => !b.disabled)).toBe(true)
+  expect(el('goStatus').textContent).toContain('Added 12 GO groupings.')
+  release()
   await vi.waitFor(
     () => expect([...sel.options].map((o) => o.text)).toContain('Title g095 (g095)'),
     { timeout: 3000 }
   )
   expect(sel.value).toBe('g095')
-  await vi.waitFor(() => expect(el('goStatus').textContent).toContain('Added 12 GO groupings.'))
+  expect(el('goStatus').textContent).toContain('Added 12 GO groupings.')
+})
+
+test('a relay the ping announced but that answers without NORMA is bypassed', async () => {
+  NORMA_CFG.features.relays.databases = true
+  const sent: string[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: unknown) => {
+      const u = String(input)
+      sent.push(u)
+      if (u.includes('string-api/ping'))
+        return json({ norma_proxy: true, relays: { string: false, databases: true } })
+      // a reverse proxy that forwards the ping but not db-api/: no X-Norma-Relay
+      if (u.startsWith('db-api/')) return new Response('Not found', { status: 404 })
+      return json([])
+    })
+  )
+  try {
+    el<HTMLSelectElement>('omnipathOrganism').value = '9606'
+    el('omnipathQuery').value = 'EGFR'
+    await omnipathFetch()
+    expect(sent.some((u) => u.startsWith('db-api/'))).toBe(true)
+    // the same request went out directly, and later ones skip the relay
+    expect(sent.some((u) => /^https:\/\/[^/]*omnipath/.test(u))).toBe(true)
+    expect(el('omnipathStatus').textContent).not.toMatch(/no database relay/)
+  } finally {
+    NORMA_CFG.features.relays.databases = false
+  }
 })

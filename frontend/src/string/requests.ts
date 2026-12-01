@@ -46,23 +46,39 @@ export async function resolveRelayRoute(name) {
   if (!/^https?:$/.test(location.protocol)) return 'direct'
   if (!serverRelays)
     serverRelays = (async () => {
+      let r
       try {
         const ctl = new AbortController()
         const t = setTimeout(() => ctl.abort(), 2500)
-        const r = await fetch('string-api/ping', { signal: ctl.signal, cache: 'no-store' })
+        r = await fetch('string-api/ping', { signal: ctl.signal, cache: 'no-store' })
         clearTimeout(t)
-        const j = r.ok ? await r.json() : null
-        if (!j || !j.norma_proxy) return {}
-        // older servers answer the ping without the list: all relays on
-        return j.relays || { string: true, arena3d: true, flame: true, databases: true }
-      } catch (e) {
+      } catch {
         // a timeout or network error is not an answer: go direct this time,
         // but ask again on the next call instead of keeping the failure
         serverRelays = null
         return {}
       }
+      try {
+        // any answer is final: an error status or a page that is not the
+        // NORMA ping (e.g. a static host serving norma.html for every path)
+        // means there is no relay here
+        const j = r.ok ? await r.json() : null
+        if (!j || !j.norma_proxy) return {}
+        // older servers answer the ping without the list: all relays on
+        return j.relays || { string: true, arena3d: true, flame: true, databases: true }
+      } catch {
+        return {} // answered, but not with JSON: no NORMA relay
+      }
     })()
   return (await serverRelays)[name] ? 'proxy' : 'direct'
+}
+
+// A relay the ping announced but whose answers don't come from NORMA (e.g. a
+// reverse proxy that forwards the ping but not db-api/): use the direct route
+// from now on.
+export async function markRelayMissing(name) {
+  const known = serverRelays ? await serverRelays : {}
+  serverRelays = Promise.resolve({ ...known, [name]: false })
 }
 
 export function updateStringConnectState() {

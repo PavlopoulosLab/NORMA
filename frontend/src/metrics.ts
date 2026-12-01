@@ -1363,55 +1363,54 @@ export function normalizeSpacing(positions, spacing) {
     }
   } else {
     // Large layout: the sampled nodes are only the query points; their
-    // nearest neighbour is searched among ALL nodes through a uniform grid.
+    // nearest neighbour is searched among ALL nodes through a hash grid.
     // Searching only among the sample would overestimate the distance.
     const all = ids.map((id) => positions[id]).filter((p) => isFinite(p.x) && isFinite(p.y))
-    let minX = Infinity,
-      minY = Infinity,
-      maxX = -Infinity,
-      maxY = -Infinity
-    for (const p of all) {
-      if (p.x < minX) minX = p.x
-      if (p.x > maxX) maxX = p.x
-      if (p.y < minY) minY = p.y
-      if (p.y > maxY) maxY = p.y
-    }
-    const w = maxX - minX,
-      h = maxY - minY
-    const cell = Math.max(Math.sqrt((w * h) / all.length), Math.max(w, h) / all.length, 1e-9)
-    const cols = Math.floor(w / cell) + 1,
-      rows = Math.floor(h / cell) + 1
+    // cells sized from the middle 90% of the layout, so a few far-away nodes
+    // don't make the cells huge and put a dense cluster into one cell
+    const xs = all.map((p) => p.x).sort((u, v) => u - v),
+      ys = all.map((p) => p.y).sort((u, v) => u - v)
+    const q = (arr, f) => arr[Math.min(arr.length - 1, Math.floor(f * arr.length))]
+    const w = q(xs, 0.95) - q(xs, 0.05),
+      h = q(ys, 0.95) - q(ys, 0.05)
+    const cell = Math.max(
+      Math.sqrt((w * h) / (0.9 * all.length)),
+      Math.max(w, h) / all.length,
+      1e-9
+    )
+    const keyOf = (gx, gy) => gx + ',' + gy
     const grid = new Map()
     for (const p of all) {
-      const key = Math.floor((p.x - minX) / cell) * rows + Math.floor((p.y - minY) / cell)
+      const key = keyOf(Math.floor(p.x / cell), Math.floor(p.y / cell))
       const bucket = grid.get(key)
       if (bucket) bucket.push(p)
       else grid.set(key, [p])
     }
-    const maxRing = Math.max(cols, rows)
-    for (const q of pts) {
-      if (!isFinite(q.x) || !isFinite(q.y)) continue
-      const cx = Math.floor((q.x - minX) / cell),
-        cy = Math.floor((q.y - minY) / cell)
+    // a node with no neighbour within a few cells is an outlier: for the
+    // median only a lower bound of its distance matters
+    const MAX_RING = 6
+    for (const qp of pts) {
+      if (!isFinite(qp.x) || !isFinite(qp.y)) continue
+      const cx = Math.floor(qp.x / cell),
+        cy = Math.floor(qp.y / cell)
       let best = Infinity
       // Ring r holds the cells at Chebyshev distance r; a point in ring r or
       // beyond is at least (r - 1) * cell away, so stop once best is within that.
-      for (let r = 0; r <= maxRing && best > (r - 1) * cell; r++) {
+      let r = 0
+      for (; r <= MAX_RING && best > (r - 1) * cell; r++) {
         for (let gx = cx - r; gx <= cx + r; gx++) {
-          if (gx < 0 || gx >= cols) continue
           const edge = gx === cx - r || gx === cx + r
           for (let gy = cy - r; gy <= cy + r; gy += edge ? 1 : 2 * r) {
-            if (gy < 0 || gy >= rows) continue
-            const bucket = grid.get(gx * rows + gy)
+            const bucket = grid.get(keyOf(gx, gy))
             if (!bucket) continue
             for (const p of bucket) {
-              const d = Math.hypot(q.x - p.x, q.y - p.y)
+              const d = Math.hypot(qp.x - p.x, qp.y - p.y)
               if (d > 1e-9 && d < best) best = d
             }
           }
         }
       }
-      if (Number.isFinite(best)) nn.push(best)
+      nn.push(Number.isFinite(best) ? best : MAX_RING * cell)
     }
   }
   if (!nn.length) return positions

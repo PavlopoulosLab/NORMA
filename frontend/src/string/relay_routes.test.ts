@@ -57,3 +57,26 @@ test('a failed ping is asked again on the next call instead of being kept', asyn
   expect(await req.resolveRelayRoute('databases')).toBe('proxy')
   expect(calls).toBe(2)
 })
+
+test('a ping answered with a page that is not JSON is final, not asked again', async () => {
+  const req = await import('./requests')
+  let calls = 0
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => {
+      calls++
+      return new Response('<!doctype html><title>NORMA</title>', { status: 200 })
+    })
+  )
+  expect(await req.resolveRelayRoute('databases')).toBe('direct')
+  expect(await req.resolveRelayRoute('flame')).toBe('direct')
+  expect(calls).toBe(1)
+})
+
+test('a relay the ping announced but that does not answer is dropped', async () => {
+  const req = await import('./requests')
+  expect(await req.resolveRelayRoute('databases')).toBe('proxy')
+  await req.markRelayMissing('databases')
+  expect(await req.resolveRelayRoute('databases')).toBe('direct')
+  expect(await req.resolveRelayRoute('arena3d')).toBe('proxy')
+})

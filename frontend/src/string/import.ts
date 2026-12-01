@@ -5,6 +5,7 @@ import {
   addNormaEntry,
   libSelection,
   listSample,
+  normaLibrary,
   plural,
   renderLibraryLists,
   setStatus,
@@ -153,6 +154,14 @@ export async function runStringImport() {
       .slice(0, 3)
       .map((n) => byQuery.get(n).preferredName || n)
       .join(', ')}${found.length > 3 ? ` +${found.length - 3}` : ''} (${shortSpecies(taxonName)})`
+    // entries this import adds; a Cancel before the view opens takes them back
+    const before = new Set(Object.values(normaLibrary).flatMap((list) => list.map((e) => e.id)))
+    const dropAdded = () => {
+      Object.keys(normaLibrary).forEach((kind) => {
+        normaLibrary[kind] = normaLibrary[kind].filter((e) => before.has(e.id))
+      })
+      renderLibraryLists()
+    }
     const netEntry = addNormaEntry('network', netName, built.text, '', null, {})
     netEntry.nodeAttrs = built.nodeAttrs
     netEntry.stringMeta = {
@@ -174,7 +183,10 @@ export async function runStringImport() {
       annEntries = await fetchStringGroupings(netEntry, st, notes, task, 4)
     }
     // fetchStringGroupings turns a failed call (Cancel included) into a note
-    if (stringState.cancelled) throw new Error('Cancelled.')
+    if (stringState.cancelled) {
+      dropAdded()
+      throw new Error('Cancelled.')
+    }
     task.step(5, 'Opening the network…')
 
     // show it

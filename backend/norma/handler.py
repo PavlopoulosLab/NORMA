@@ -164,8 +164,18 @@ class NormaHandler(http.server.SimpleHTTPRequestHandler):
         prefix = ((trust and self.headers.get("X-Forwarded-Prefix")) or "").rstrip("/")
         return f"{proto}://{host}{prefix}/"
 
+    def _client(self) -> str:
+        # behind a trusted proxy the last X-Forwarded-For hop is the address the
+        # proxy saw; earlier hops are whatever the client claimed
+        if config.CONFIG["server"]["trustProxy"]:
+            fwd = self.headers.get("X-Forwarded-For", "").split(",")[-1].strip()
+            if fwd:
+                return fwd
+        return str(self.client_address[0])
+
     def _api_post(self) -> None:
-        length = int(self.headers.get("Content-Length") or 0)
+        raw = (self.headers.get("Content-Length") or "").strip()
+        length = int(raw) if raw.isascii() and raw.isdigit() and len(raw) <= 15 else 0
         if length <= 0:
             return self.send_json(400, {"message": "Send the payload as a JSON body."})
         if length > api.MAX_BYTES:
@@ -184,8 +194,17 @@ class NormaHandler(http.server.SimpleHTTPRequestHandler):
             return self.send_json(
                 400, {"message": 'Nothing to show: give "edges", "files", "network" or a session.'}
             )
-        token = api.put(body)
-        if token is None:
+        try:
+            token = api.put(body, self._client())
+        except api.Refused as refused:
+            if refused.reason == "client":
+                return self.send_json(
+                    429,
+                    {
+                        "message": "This address holds too many shared payloads right now. "
+                        f"Links expire after {api.TTL_HOURS:g} hours; try again later."
+                    },
+                )
             return self.send_json(
                 503,
                 {"message": "The server holds too many payloads right now. Try again later."},

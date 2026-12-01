@@ -92,7 +92,7 @@ import { loadData, refreshAllDerivedUI, sortedByName } from './hulls'
 import { net3d, requestRender3d, rgbOf } from './view3d/state'
 import { openGroupNetwork } from './group_network'
 import { readFileText } from './uploads'
-import { resolveRelayRoute } from './string/requests'
+import { markRelayMissing, resolveRelayRoute } from './string/requests'
 
 /* ---------- enrichment ---------- */
 export const groupAnalysisState = { stats: null, enrichment: null }
@@ -1639,6 +1639,7 @@ const DB_LABELS = {
   ndex: 'NDEx',
   intact: 'IntAct',
   go: 'Gene Ontology',
+  goTitles: 'Gene Ontology', // background GO-CAM title lookups (no busy lock)
 }
 
 const dbState = { busy: {}, abort: {}, task: {}, mapping: {} }
@@ -1686,10 +1687,12 @@ async function dbFetch(
     task && !dbState.mapping[key] ? (got, total) => task.bytes(got, total) : null
   )
   if (!response.ok) {
-    if (route === 'proxy' && !response.headers.get('X-Norma-Relay'))
-      throw new Error(
-        'This server has no database relay. Start NORMA with server.py, or choose Connect: Directly under Import from STRING → STRING server.'
-      )
+    // the answer did not come from NORMA's relay (the ping was forwarded but
+    // db-api/ is not): stop using the relay and send this request directly
+    if (route === 'proxy' && !response.headers.get('X-Norma-Relay')) {
+      await markRelayMissing('databases')
+      return dbFetch(key, url, { method, body, contentType, accept, text })
+    }
     let detail = body2
       .slice(0, 200)
       .replace(/<[^>]+>/g, ' ')
@@ -2893,17 +2896,20 @@ const goModelsFound = () => [
 // are looked up one model at a time; goState.models keeps them (titleTried
 // marks a model already looked up), so re-filtering to the same models
 // within this session won't re-fetch. Runs inside dbRun('go').
-async function goNameModels(shown) {
+async function goNameModels(shown, background = false) {
   const toName = shown.filter((m) => !m.titleTried && m.title === m.id)
   if (!toName.length) return
-  dbProgress('go', `Reading model titles: 0 of ${toName.length}…`)
+  // in the background (while the user filters) the lookup runs under its own
+  // key: it neither locks the GO buttons nor writes to the GO status
+  const key = background ? 'goTitles' : 'go'
+  if (!background) dbProgress('go', `Reading model titles: 0 of ${toName.length}…`)
   await dbMap(
-    'go',
+    key,
     toName,
     6,
     async (m) => {
       try {
-        const d = await dbFetch('go', `${DB_URLS.goapi}/gocam-model/${encodeURIComponent(m.id)}`)
+        const d = await dbFetch(key, `${DB_URLS.goapi}/gocam-model/${encodeURIComponent(m.id)}`)
         if (d && d.title) m.title = d.title
         m.titleTried = true
       } catch (err) {
@@ -2914,7 +2920,9 @@ async function goNameModels(shown) {
         if (m.titleFails >= 2) m.titleTried = true
       }
     },
-    (done, total) => dbProgress('go', `Reading model titles: ${done} of ${total}…`)
+    background
+      ? null
+      : (done, total) => dbProgress('go', `Reading model titles: ${done} of ${total}…`)
   )
   // titles just came in: re-render with the filter as it is now (it may have
   // been typed into meanwhile), sorted by the titles instead of the ids
@@ -2956,17 +2964,17 @@ export function filterGoModels() {
   clearTimeout(goState.titleTimer)
   if (shown.some((m) => !m.titleTried && m.title === m.id))
     goState.titleTimer = setTimeout(async () => {
-      if (dbState.busy.go) return
-      // a background lookup: afterwards the status shows what it showed
-      // before (e.g. the result of Add GO groupings), not the model count
-      const statusEl = document.getElementById('goStatus')
-      const before = statusEl ? [...statusEl.childNodes] : []
-      await dbRun('go', async () => {
-        await goNameModels(filterGoModels())
-      })
-      if (!statusEl) return
-      if (before.length) statusEl.replaceChildren(...before)
-      else dbStatus('go', goModelsFound())
+      // one background lookup at a time; a GO request the user started keeps
+      // its own status and buttons, and the next filter change catches up
+      if (goState.titlesRunning || dbState.busy.go) return
+      goState.titlesRunning = true
+      try {
+        await goNameModels(filterGoModels(), true)
+      } catch {
+        // titles are a nicety: on failure the ids stay as labels
+      } finally {
+        goState.titlesRunning = false
+      }
     }, 500)
   return shown
 }

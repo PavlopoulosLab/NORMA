@@ -54,3 +54,20 @@ test('normalizeSpacing grid search matches a brute-force search on random layout
     expect(out.n5.x / pos.n5.x).toBeCloseTo(expected, 9)
   }
 })
+
+test('normalizeSpacing stays fast and right when a few nodes are far away', () => {
+  // 60,000 nodes in a unit square plus one far node: before, the far node
+  // stretched the search grid until the whole cluster sat in one cell, so
+  // every query scanned all of them (0.8 s here, seconds on slower machines)
+  let seed = 1
+  const rnd = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
+  const cluster: Pos = {}
+  for (let i = 0; i < 60000; i++) cluster[`c${i}`] = { x: rnd(), y: rnd() }
+  const expected = normalizeSpacing(cluster, 64).c0.x / cluster.c0.x
+  const t = performance.now()
+  const out = normalizeSpacing({ ...cluster, far: { x: 1e7, y: 0 } }, 64)
+  expect(performance.now() - t).toBeLessThan(400)
+  // the far node barely moves the median neighbour distance (the sample of
+  // query nodes shifts by one, so allow 2%)
+  expect(Math.abs(out.c0.x / cluster.c0.x / expected - 1)).toBeLessThan(0.02)
+})
